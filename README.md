@@ -113,7 +113,9 @@ title and sets the tag: `Müller Weide` dragged into ANGEBOT becomes
 `ANGEBOT Müller Weide`, and dragged on into TERMIN, `TERMIN Müller Weide`. A
 card created in a column gets the word the same way. **Dragged into No
 column**, the card loses word and tag. Moving a card up or down within its
-column changes nothing but its place.
+column changes nothing but its place. On the board the word is not repeated
+on the card, since the column head or a tag already shows it; typing in the
+card shows the whole title.
 
 Any first word of two or more capital letters counts — `PV Anlage prüfen`
 reads as stage `PV`. With no column of that name the card stands in

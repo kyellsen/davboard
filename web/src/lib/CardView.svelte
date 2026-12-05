@@ -20,9 +20,21 @@
   let { card, typing, ontoggle, onsave, oncancel, ondetails }: Props = $props();
 
   const due = $derived(label(card.due, new Date(), language.current));
+  /**
+   * The keyword is not repeated in front of the title: in a column it is what
+   * the column head says, and elsewhere the tags carry it (stage rule 1). Only
+   * a keyword no tag carries yet is shown. Typing shows the whole title.
+   */
+  const keyword = $derived(
+    card.keyword &&
+      card.keyword !== card.column?.toUpperCase() &&
+      !labels(card).some((tag) => tag.toUpperCase() === card.keyword)
+      ? card.keyword
+      : null,
+  );
   const rest = $derived(
     card.keyword
-      ? card.title.slice(card.title.indexOf(card.keyword) + card.keyword.length)
+      ? card.title.slice(card.title.indexOf(card.keyword) + card.keyword.length).trimStart()
       : card.title,
   );
 
@@ -87,7 +99,7 @@
       onblur={blur}></textarea>
   {:else}
     <div class="title">
-      {#if card.keyword}<span class="keyword">{card.keyword}</span>{/if}{rest}
+      {#if keyword}<span class="keyword">{keyword}</span>{/if}{rest}
     </div>
   {/if}
   {#if card.note}
@@ -172,12 +184,21 @@
     background: var(--field);
     resize: none;
   }
+  /* A small label in front of the title. An inline block, so that the line
+     through a completed title passes it by instead of crossing it at a height
+     of its own. */
   .keyword {
-    margin-right: 0.3em;
-    color: var(--accent);
-    font-size: 0.74em;
-    font-weight: 700;
-    letter-spacing: 0.05em;
+    display: inline-block;
+    margin-right: 0.4em;
+    padding: 0 0.4em;
+    border-radius: 0.3em;
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    font-size: 0.72em;
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    line-height: 1.6;
+    vertical-align: 0.1em;
   }
   .note {
     overflow: hidden;
