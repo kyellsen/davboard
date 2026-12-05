@@ -53,8 +53,9 @@ and says so — nothing is overwritten.
 
 ## How a task finds its column
 
-A column is a tag. Create columns in the board — the tags already in use are
-offered — and rename, reorder or remove them there.
+A column is a tag, and always one word of letters — ANGEBOT, Termin. Create
+columns in the board — the tags already in use are offered — and rename,
+reorder or remove them there.
 
 - A title that **starts with a word in capitals** names its stage itself:
   `ANGEBOT Müller Weide` stands in the column ANGEBOT, and the board adds the
@@ -63,14 +64,18 @@ offered — and rename, reorder or remove them there.
 - Otherwise the task's **tag** decides.
 - Otherwise it stands in **No column**.
 
-Dragging a card sets the tag. If its title started with a stage word, that
-word is replaced with the new column's; a title without one is left alone.
-The board never removes a stage word: to take a card with one out of all
-columns, edit its title.
+**Dragging a card into a column** puts the column's word in front of its
+title and sets the tag: `Müller Weide` dragged into ANGEBOT becomes
+`ANGEBOT Müller Weide`, and dragged on into TERMIN, `TERMIN Müller Weide`. A
+card created in a column gets the word the same way. **Dragged into No
+column**, the card loses word and tag. Moving a card up or down within its
+column changes nothing but its place.
 
 Any first word of two or more capital letters counts — `PV Anlage prüfen`
 reads as stage `PV`. With no column of that name the card stands in
-**No column** and gets the tag `PV`; write `PV-Anlage` to avoid that.
+**No column** and gets the tag `PV`. Dragged into ANGEBOT it becomes
+`ANGEBOT PV Anlage prüfen`: a word in capitals that names no column is never
+taken away.
 
 ## Keyboard
 

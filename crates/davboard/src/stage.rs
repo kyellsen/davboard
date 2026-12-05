@@ -9,9 +9,14 @@
 //! 2. Otherwise the first tag that is a column decides.
 //! 3. Otherwise the task stands in the catch-all column.
 //!
-//! A move sets the tag and, only where the title already carried a keyword,
-//! replaces that keyword with the new column's. A keyword is never removed
-//! and never added. Tags and columns compare without regard to case; what is
+//! A card dragged into a column leaves with that column's keyword in front of
+//! its title and the column's tag: a keyword that named another column is
+//! replaced, a title without one gets it prepended. Dragged out of every
+//! column, it loses both. Only a drag does this — loading mirrors a title's
+//! keyword into the tags and never edits a title.
+//!
+//! A column is therefore always one word of letters, and its keyword is that
+//! word in capitals. Tags and columns compare without regard to case; what is
 //! written is the column's own spelling.
 
 /// The stage keyword of a title: its first word, when that word is at least
@@ -23,13 +28,18 @@ pub fn keyword(title: &str) -> Option<&str> {
     (letters >= 2 && word.chars().all(|c| c.is_alphabetic() && c.is_uppercase())).then_some(word)
 }
 
-/// The keyword a column gives a title: its name in capitals, when the name is
-/// one word of letters.
+/// Whether `name` can be a column: one word of at least two letters, so its
+/// capitals are a keyword rule 1 reads back.
 #[must_use]
-pub fn column_keyword(column: &str) -> Option<String> {
-    let upper = column.to_uppercase();
-    (keyword(&upper) == Some(upper.as_str()) && !column.contains(char::is_whitespace))
-        .then_some(upper)
+pub fn is_column_name(name: &str) -> bool {
+    let upper = name.to_uppercase();
+    keyword(&upper) == Some(upper.as_str())
+}
+
+/// The keyword a column gives a title: its name in capitals.
+#[must_use]
+pub fn column_keyword(column: &str) -> String {
+    column.to_uppercase()
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -84,22 +94,23 @@ fn with_stage(tags: &[String], columns: &[String], stage: Option<&str>) -> Vec<S
 #[derive(Debug, PartialEq, Eq)]
 pub struct Move {
     pub tags: Vec<String>,
-    /// The new title, when the old one carried a keyword that is replaced.
+    /// The new title, when the move changes it.
     pub title: Option<String>,
 }
 
-/// Why a move cannot be written without breaking a rule.
+/// Why a move cannot be written.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum MoveError {
-    /// The title's keyword would have to go, and the tool never removes one.
-    #[error(
-        "“{0}” starts the title as its stage, and this column has no keyword to put in its place. \
-         Edit the title to move the card here."
-    )]
-    KeywordWouldBeLost(String),
+    /// Leaving every column takes the keyword away, and it is the whole title.
+    #[error("“{0}” is the whole title. Give the card a name before moving it out of its column.")]
+    NothingLeft(String),
 }
 
 /// Moves a task into `target` (`None`: the catch-all column).
+///
+/// A first word in capitals that names no column is not taken for a stage
+/// here: it stays, and the column's keyword goes in front of it. Replacing it
+/// would delete a word the user wrote (`PV Anlage prüfen`).
 pub fn move_to(
     title: &str,
     tags: &[String],
@@ -107,13 +118,20 @@ pub fn move_to(
     target: Option<&str>,
 ) -> Result<Move, MoveError> {
     let tags = with_stage(tags, columns, target);
-    let Some(word) = keyword(title) else {
-        return Ok(Move { tags, title: None });
+    let stage_word = keyword(title).filter(|word| column_of(columns, word).is_some());
+    let title = match (target.map(column_keyword), stage_word) {
+        (Some(wanted), Some(word)) if wanted == word => None,
+        (Some(wanted), Some(word)) => Some(title.replacen(word, &wanted, 1)),
+        (Some(wanted), None) => Some(format!("{wanted} {}", title.trim_start())),
+        (None, Some(word)) => {
+            let rest = title.trim_start()[word.len()..].trim_start();
+            if rest.is_empty() {
+                return Err(MoveError::NothingLeft(word.to_owned()));
+            }
+            Some(rest.to_owned())
+        }
+        (None, None) => None,
     };
-    let replacement = target
-        .and_then(column_keyword)
-        .ok_or_else(|| MoveError::KeywordWouldBeLost(word.to_owned()))?;
-    let title = (replacement != word).then(|| title.replacen(word, &replacement, 1));
     Ok(Move { tags, title })
 }
 
@@ -136,12 +154,10 @@ pub fn rename(title: &str, tags: &[String], from: &str, to: &str) -> Option<Move
             }
         })
         .collect();
-    let title = match (word, column_keyword(to)) {
-        (Some(word), Some(replacement)) if replacement != word => {
-            Some(title.replacen(word, &replacement, 1))
-        }
-        _ => None,
-    };
+    let replacement = column_keyword(to);
+    let title = word
+        .filter(|word| *word != replacement)
+        .map(|word| title.replacen(word, &replacement, 1));
     Some(Move { tags, title })
 }
 
@@ -154,7 +170,7 @@ mod tests {
     }
 
     fn columns() -> Vec<String> {
-        strings(&["ANFRAGE", "ANGEBOT", "Termin", "In Arbeit"])
+        strings(&["ANFRAGE", "ANGEBOT", "Termin"])
     }
 
     #[test]
@@ -235,76 +251,102 @@ mod tests {
     }
 
     #[test]
-    fn a_move_sets_the_tag_and_leaves_a_title_without_keyword_alone() {
+    fn a_column_is_one_word_of_letters() {
+        assert!(is_column_name("ANGEBOT"));
+        assert!(is_column_name("Termin"));
+        assert!(is_column_name("Prüfen"));
+        assert!(!is_column_name("In Arbeit"));
+        assert!(!is_column_name("Phase2"));
+        assert!(!is_column_name("A"));
+        assert!(!is_column_name(""));
+        assert_eq!(column_keyword("Termin"), "TERMIN");
+    }
+
+    /// What a move leaves behind must be what the rules read back: the card
+    /// stands in the target without a further write.
+    fn lands(moved: &Move, title: &str, target: Option<&str>) {
+        let title = moved.title.as_deref().unwrap_or(title);
+        let stage = resolve(title, &moved.tags, &columns());
+        assert_eq!(stage.column.as_deref(), target, "{title:?}");
+        assert_eq!(stage.tags, None, "{title:?}");
+    }
+
+    #[test]
+    fn a_move_into_a_column_prepends_its_keyword_to_a_title_without_one() {
+        let tags = strings(&["Privat"]);
+        let moved = move_to("Müller Weide", &tags, &columns(), Some("ANGEBOT")).unwrap();
+        assert_eq!(moved.title.as_deref(), Some("ANGEBOT Müller Weide"));
+        assert_eq!(moved.tags, strings(&["ANGEBOT", "Privat"]));
+        lands(&moved, "Müller Weide", Some("ANGEBOT"));
+
+        // A column spelled in mixed case still gives a keyword in capitals.
+        let moved = move_to("Müller Weide", &tags, &columns(), Some("Termin")).unwrap();
+        assert_eq!(moved.title.as_deref(), Some("TERMIN Müller Weide"));
+        assert_eq!(moved.tags, strings(&["Termin", "Privat"]));
+        lands(&moved, "Müller Weide", Some("Termin"));
+    }
+
+    #[test]
+    fn a_move_replaces_the_keyword_of_another_column() {
+        let tags = strings(&["ANFRAGE"]);
+        let title = "ANFRAGE Müller ANFRAGE";
+        let moved = move_to(title, &tags, &columns(), Some("Termin")).unwrap();
+        assert_eq!(moved.title.as_deref(), Some("TERMIN Müller ANFRAGE"));
+        assert_eq!(moved.tags, strings(&["Termin"]));
+        lands(&moved, title, Some("Termin"));
+
+        // Tagged into the column already, by another client: only the title follows.
         let moved = move_to(
-            "Müller Weide",
-            &strings(&["Privat", "ANFRAGE"]),
+            "Müller",
+            &strings(&["ANGEBOT"]),
+            &columns(),
+            Some("ANGEBOT"),
+        )
+        .unwrap();
+        assert_eq!(moved.title.as_deref(), Some("ANGEBOT Müller"));
+        // And where title and tag agree already there is nothing to write.
+        let moved = move_to(
+            "ANGEBOT Müller",
+            &strings(&["ANGEBOT"]),
             &columns(),
             Some("ANGEBOT"),
         );
         assert_eq!(
             moved,
             Ok(Move {
-                tags: strings(&["Privat", "ANGEBOT"]),
+                tags: strings(&["ANGEBOT"]),
                 title: None
             })
         );
     }
 
     #[test]
-    fn a_move_replaces_a_keyword_the_title_already_carried() {
-        let moved = move_to(
-            "ANFRAGE Müller ANFRAGE",
-            &strings(&["ANFRAGE"]),
-            &columns(),
-            Some("Termin"),
-        );
-        assert_eq!(
-            moved,
-            Ok(Move {
-                tags: strings(&["Termin"]),
-                title: Some("TERMIN Müller ANFRAGE".into())
-            })
-        );
-        // The result satisfies rule 1 without a further write.
-        let stage = resolve("TERMIN Müller ANFRAGE", &strings(&["Termin"]), &columns());
-        assert_eq!(
-            stage,
-            Stage {
-                column: Some("Termin".into()),
-                tags: None
-            }
-        );
+    fn a_move_keeps_a_first_word_in_capitals_that_names_no_column() {
+        let title = "PV Anlage prüfen";
+        let moved = move_to(title, &strings(&["PV"]), &columns(), Some("ANGEBOT")).unwrap();
+        assert_eq!(moved.title.as_deref(), Some("ANGEBOT PV Anlage prüfen"));
+        assert_eq!(moved.tags, strings(&["ANGEBOT", "PV"]));
+        lands(&moved, title, Some("ANGEBOT"));
     }
 
     #[test]
-    fn a_move_never_removes_a_keyword() {
-        let lost = Err(MoveError::KeywordWouldBeLost("ANFRAGE".into()));
-        // The catch-all has no keyword, and neither has a column of two words.
-        assert_eq!(
-            move_to("ANFRAGE Müller", &strings(&["ANFRAGE"]), &columns(), None),
-            lost
-        );
-        assert_eq!(
-            move_to(
-                "ANFRAGE Müller",
-                &strings(&["ANFRAGE"]),
-                &columns(),
-                Some("In Arbeit")
-            ),
-            lost
-        );
-        // Without a keyword both moves are plain tag changes.
-        let moved = move_to("Müller", &strings(&["ANFRAGE", "Privat"]), &columns(), None).unwrap();
+    fn a_move_out_of_every_column_takes_keyword_and_tag_away() {
+        let tags = strings(&["ANFRAGE", "Privat"]);
+        let moved = move_to("ANFRAGE Müller Weide", &tags, &columns(), None).unwrap();
+        assert_eq!(moved.title.as_deref(), Some("Müller Weide"));
         assert_eq!(moved.tags, strings(&["Privat"]));
-        let moved = move_to(
-            "Müller",
-            &strings(&["ANFRAGE"]),
-            &columns(),
-            Some("In Arbeit"),
-        )
-        .unwrap();
-        assert_eq!(moved.tags, strings(&["In Arbeit"]));
+        lands(&moved, "ANFRAGE Müller Weide", None);
+
+        // Without a keyword only the tag goes.
+        let moved = move_to("Müller", &tags, &columns(), None).unwrap();
+        assert_eq!(moved.title, None);
+        assert_eq!(moved.tags, strings(&["Privat"]));
+
+        // A title that is nothing but the keyword cannot lose it.
+        assert_eq!(
+            move_to("ANFRAGE", &tags, &columns(), None),
+            Err(MoveError::NothingLeft("ANFRAGE".into()))
+        );
     }
 
     #[test]

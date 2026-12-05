@@ -41,7 +41,8 @@ pub struct View {
     /// The path of the task list.
     pub list: String,
     pub columns: Vec<String>,
-    /// Tags of open tasks that are no column yet, the most used first.
+    /// Tags of open tasks that could be a column and are none yet, the most
+    /// used first.
     pub suggestions: Vec<String>,
     /// Every task, in manual order.
     pub cards: Vec<Card>,
@@ -132,11 +133,18 @@ impl Board {
         let uid = Uuid::new_v4().to_string();
         let mut item = Item::new(&uid, &now);
         let mut tags = new.tags;
-        if stage::keyword(&new.title).is_none() {
-            tags = stage::move_to(&new.title, &tags, &columns, new.column.as_deref())?.tags;
+        let mut title = new.title;
+        // Created in a column, the card is put there like a dragged one —
+        // unless its title names a column itself, which wins (rule 1).
+        let names_column = stage::resolve(&title, &tags, &columns).column.is_some()
+            && stage::keyword(&title).is_some();
+        if !names_column {
+            let placed = stage::move_to(&title, &tags, &columns, new.column.as_deref())?;
+            tags = placed.tags;
+            title = placed.title.unwrap_or(title);
         }
         let changes = Changes {
-            title: Some(new.title),
+            title: Some(title),
             note: Some(new.note),
             due: Some(new.due),
             tags: Some(tags),
@@ -199,12 +207,18 @@ impl Board {
         };
         let mut item = self.checked(href, etag)?;
         let task = Task::read(&item);
-        let moved = stage::move_to(&task.title, &task.tags, &columns, column)?;
-        let mut changes = Changes {
-            title: moved.title,
-            tags: Some(moved.tags),
-            ..Changes::default()
-        };
+        // A move within the column is a new place in its order and nothing
+        // else: title and tags are written only when the column changes.
+        let stays = stage::resolve(&task.title, &task.tags, &columns)
+            .column
+            .as_deref()
+            == column;
+        let mut changes = Changes::default();
+        if !stays {
+            let moved = stage::move_to(&task.title, &task.tags, &columns, column)?;
+            changes.title = moved.title;
+            changes.tags = Some(moved.tags);
+        }
         let others = self.column_cards(&columns, column, href);
         let index = match before {
             Some(before) => others
@@ -264,21 +278,6 @@ impl Board {
         let columns = settings::clean_columns(&columns).map_err(BoardError::Invalid)?;
         let to = columns[at].clone();
         let cards = self.cards(&columns);
-        let keyworded = cards
-            .iter()
-            .filter(|c| {
-                c.keyword
-                    .as_ref()
-                    .is_some_and(|k| k.to_lowercase() == from.to_lowercase())
-            })
-            .count();
-        if keyworded > 0 && stage::column_keyword(&to).is_none() {
-            return Err(BoardError::Invalid(format!(
-                "{keyworded} card(s) carry {} in their title, and a name of several words \
-                 cannot stand in its place",
-                from.to_uppercase()
-            )));
-        }
         self.save(&columns)?;
         let now = task::now();
         for card in cards {
@@ -392,7 +391,8 @@ impl Board {
             .flat_map(|c| &c.task.tags)
         {
             let known = |name: &String| name.to_lowercase() == tag.to_lowercase();
-            if columns.iter().any(known) {
+            // Only what can be a column is offered as one.
+            if columns.iter().any(known) || !stage::is_column_name(tag) {
                 continue;
             }
             match counts.iter_mut().find(|(name, _)| known(name)) {

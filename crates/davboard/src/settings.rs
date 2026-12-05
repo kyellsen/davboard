@@ -4,6 +4,8 @@ use std::{fs, io, path::Path};
 
 use serde::{Deserialize, Serialize};
 
+use crate::stage;
+
 /// The settings file's name inside `DAVBOARD_SETTINGS_DIR`.
 pub const FILE: &str = "davboard.json";
 
@@ -16,12 +18,18 @@ pub struct Settings {
 /// Reads the settings; a file that does not exist yet is an empty board.
 pub fn load(path: &Path) -> io::Result<Settings> {
     match fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text).map_err(|e| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("{}: {e}", path.display()),
-            )
-        }),
+        Ok(text) => {
+            let invalid = |reason: String| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{}: {reason}", path.display()),
+                )
+            };
+            let settings: Settings =
+                serde_json::from_str(&text).map_err(|e| invalid(e.to_string()))?;
+            clean_columns(&settings.columns).map_err(invalid)?;
+            Ok(settings)
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
         Err(error) => Err(io::Error::new(
             error.kind(),
@@ -50,8 +58,11 @@ pub fn clean_columns(columns: &[String]) -> Result<Vec<String>, String> {
     let mut clean: Vec<String> = Vec::new();
     for column in columns {
         let column = column.trim();
-        if column.is_empty() {
-            return Err("a column needs a name".into());
+        if !stage::is_column_name(column) {
+            return Err(format!(
+                "“{column}” cannot be a column: a column is one word of letters, like ANGEBOT, \
+                 because that word stands in front of its cards' titles"
+            ));
         }
         if clean
             .iter()
@@ -74,19 +85,27 @@ mod tests {
         let path = dir.join("nested").join(FILE);
         assert_eq!(load(&path).unwrap(), Settings::default());
         let settings = Settings {
-            columns: vec!["ANFRAGE".into(), "In Arbeit".into()],
+            columns: vec!["ANFRAGE".into(), "Termin".into()],
         };
         save(&path, &settings).unwrap();
         assert_eq!(load(&path).unwrap(), settings);
         assert!(!path.with_extension("json.tmp").exists());
+        // A file edited by hand into a column that cannot be one is refused whole.
+        fs::write(&path, r#"{"columns": ["ANFRAGE", "In Arbeit"]}"#).unwrap();
+        assert!(load(&path).unwrap_err().to_string().contains("In Arbeit"));
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn column_names_are_trimmed_and_unique_without_case() {
+    fn column_names_are_trimmed_unique_without_case_and_one_word_of_letters() {
         let names = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-        assert_eq!(clean_columns(&names(&[" A ", "B"])), Ok(names(&["A", "B"])));
-        assert!(clean_columns(&names(&["A", "a"])).is_err());
-        assert!(clean_columns(&names(&["A", " "])).is_err());
+        assert_eq!(
+            clean_columns(&names(&[" Angebot ", "TERMIN"])),
+            Ok(names(&["Angebot", "TERMIN"]))
+        );
+        assert!(clean_columns(&names(&["ANGEBOT", "angebot"])).is_err());
+        for bad in [" ", "In Arbeit", "Phase2", "A"] {
+            assert!(clean_columns(&names(&["ANGEBOT", bad])).is_err(), "{bad:?}");
+        }
     }
 }

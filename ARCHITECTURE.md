@@ -85,10 +85,19 @@ The rules are in `stage.rs` and, for the user, in the README. The reasons:
   agree with its title's keyword, so a client that filters by tag sees the
   same stage. These are the only writes a load makes. A completed task is not
   touched.
-- **A move never removes or invents a keyword.** Removing one would lose what
-  the user typed; adding one would rewrite the titles of people who do not use
-  keywords. So a card with a keyword cannot be dragged into "No column" or
-  into a column whose name is no single word — the board says so instead.
+- **A drag writes the stage into the title** (decided 2026-12-05): the card
+  leaves with the column's keyword in front and the column's tag, and a drag
+  into "No column" takes both away. So a card the board moved shows its stage
+  on every client, whether that client shows tags or not, and nothing bounces
+  back: what a move writes is what the three rules read. Only a move between
+  columns does this, and creating a card in a column; a new place within the
+  column, and a load, never edit a title.
+- **A column is one word of letters**, so that its name in capitals is a
+  keyword the first rule reads back. A tag of two words can be a label, not a
+  column.
+- **A first word in capitals that names no column is kept**, with the keyword
+  put in front of it. Replacing it would delete what may be no stage at all
+  (`PV Anlage prüfen`), and the prime directive forbids that guess.
 
 ## 6. Manual order is `X-APPLE-SORT-ORDER`
 

@@ -289,7 +289,7 @@
   }
 
   async function removeColumn(name: string) {
-    const message = `Remove the column “${name}”? Its cards keep the tag and move to “No column”, unless their title names the stage.`;
+    const message = `Remove the column “${name}”? Its cards keep their tag and their title and wait in “No column”.`;
     if (!view || !confirm(message)) return;
     await run(() => api.setColumns(view!.columns.filter((c) => c !== name)));
   }

@@ -326,17 +326,19 @@ async fn the_stage_rules_place_cards_and_loading_writes_only_what_rule_1_demands
 }
 
 #[tokio::test]
-async fn a_move_sets_the_tag_and_replaces_only_a_keyword_that_was_there() {
+async fn a_move_leaves_the_card_with_the_column_s_keyword_and_tag() {
     let server = Server::start();
     server
         .put("a", "SUMMARY:ANFRAGE Müller\nCATEGORIES:ANFRAGE")
         .await;
     server
-        .put("b", "SUMMARY:Hansen Fichte\nCATEGORIES:ANFRAGE,Privat")
+        .put("b", "SUMMARY:Hansen Fichte\nCATEGORIES:Privat")
         .await;
-    let mut board = server.board(&["ANFRAGE", "Termin", "In Arbeit"]);
+    server.put("c", "SUMMARY:Petersen\nCATEGORIES:Termin").await;
+    let mut board = server.board(&["ANFRAGE", "Termin"]);
     let view = board.load().await.unwrap();
 
+    // A keyword that named another column is replaced.
     let with_keyword = card(&view, "ANFRAGE Müller").clone();
     let view = board
         .move_card(&with_keyword.href, &with_keyword.etag, Some("Termin"), None)
@@ -346,33 +348,41 @@ async fn a_move_sets_the_tag_and_replaces_only_a_keyword_that_was_there() {
     assert_eq!(moved.column.as_deref(), Some("Termin"));
     assert_eq!(moved.task.tags, ["Termin"]);
 
+    // A title without one gets the keyword in front.
     let without = card(&view, "Hansen Fichte").clone();
     let view = board
-        .move_card(&without.href, &without.etag, Some("In Arbeit"), None)
+        .move_card(&without.href, &without.etag, Some("ANFRAGE"), None)
         .await
         .unwrap();
-    let moved_plain = card(&view, "Hansen Fichte").clone();
-    assert_eq!(moved_plain.column.as_deref(), Some("In Arbeit"));
-    assert_eq!(moved_plain.task.tags, ["In Arbeit", "Privat"]);
+    let prefixed = card(&view, "ANFRAGE Hansen Fichte").clone();
+    assert_eq!(prefixed.column.as_deref(), Some("ANFRAGE"));
+    assert_eq!(prefixed.task.tags, ["ANFRAGE", "Privat"]);
 
-    // The catch-all and a column of two words have no keyword to offer.
-    for target in [None, Some("In Arbeit")] {
-        let refused = board
-            .move_card(&moved.href, &moved.etag, target, None)
-            .await;
-        assert!(
-            matches!(refused, Err(BoardError::Invalid(_))),
-            "{refused:?}"
-        );
-    }
-    // A card without a keyword goes to the catch-all by losing its column tag.
+    // A new place within the column is no move into it: the title stays.
+    let tagged = card(&view, "Petersen").clone();
     let view = board
-        .move_card(&moved_plain.href, &moved_plain.etag, None, None)
+        .move_card(
+            &tagged.href,
+            &tagged.etag,
+            Some("Termin"),
+            Some(&moved.href),
+        )
+        .await
+        .unwrap();
+    assert_eq!(titles(&view, Some("Termin")), ["Petersen", "TERMIN Müller"]);
+
+    // Out of every column: keyword and tag go, the other tags stay.
+    let view = board
+        .move_card(&prefixed.href, &prefixed.etag, None, None)
         .await
         .unwrap();
     let freed = card(&view, "Hansen Fichte");
     assert_eq!(freed.column, None);
     assert_eq!(freed.task.tags, ["Privat"]);
+
+    // What a move wrote is what a fresh load reads: nothing bounces back.
+    let again = server.board_reusing_settings().load().await.unwrap();
+    assert_eq!(again.cards, view.cards);
 }
 
 #[tokio::test]
@@ -382,21 +392,21 @@ async fn cards_keep_their_manual_order_through_moves_and_a_renumbering() {
         server
             .put(
                 uid,
-                &format!("SUMMARY:{title}\nCATEGORIES:X\nX-APPLE-SORT-ORDER:{sort}"),
+                &format!("SUMMARY:{title}\nCATEGORIES:TODO\nX-APPLE-SORT-ORDER:{sort}"),
             )
             .await;
     }
-    let mut board = server.board(&["X", "Y"]);
+    let mut board = server.board(&["TODO", "DONE"]);
     let view = board.load().await.unwrap();
-    assert_eq!(titles(&view, Some("X")), ["A", "B", "C"]);
+    assert_eq!(titles(&view, Some("TODO")), ["A", "B", "C"]);
 
     // C between A and B: no whole number is free, the column is renumbered.
     let (b, c) = (card(&view, "B").clone(), card(&view, "C").clone());
     let view = board
-        .move_card(&c.href, &c.etag, Some("X"), Some(&b.href))
+        .move_card(&c.href, &c.etag, Some("TODO"), Some(&b.href))
         .await
         .unwrap();
-    assert_eq!(titles(&view, Some("X")), ["A", "C", "B"]);
+    assert_eq!(titles(&view, Some("TODO")), ["A", "C", "B"]);
     let sorts: Vec<i64> = ["A", "C", "B"]
         .iter()
         .map(|t| card(&view, t).task.sort)
@@ -406,30 +416,30 @@ async fn cards_keep_their_manual_order_through_moves_and_a_renumbering() {
     // A to the end, then a new card: both land last, in that order.
     let a = card(&view, "A").clone();
     let view = board
-        .move_card(&a.href, &a.etag, Some("X"), None)
+        .move_card(&a.href, &a.etag, Some("TODO"), None)
         .await
         .unwrap();
-    assert_eq!(titles(&view, Some("X")), ["C", "B", "A"]);
+    assert_eq!(titles(&view, Some("TODO")), ["C", "B", "A"]);
     let new = NewCard {
         title: "D".into(),
-        column: Some("X".into()),
+        column: Some("TODO".into()),
         ..NewCard::default()
     };
     let view = board.create(new).await.unwrap();
-    assert_eq!(titles(&view, Some("X")), ["C", "B", "A", "D"]);
+    assert_eq!(titles(&view, Some("TODO")), ["C", "B", "A", "TODO D"]);
 
     // The order is the server's: a fresh board reads the same.
-    let fresh = server.board(&["X", "Y"]).load().await.unwrap();
-    assert_eq!(titles(&fresh, Some("X")), ["C", "B", "A", "D"]);
+    let fresh = server.board(&["TODO", "DONE"]).load().await.unwrap();
+    assert_eq!(titles(&fresh, Some("TODO")), ["C", "B", "A", "TODO D"]);
 
     // Into an empty column the card keeps its number.
-    let d = card(&view, "D").clone();
+    let d = card(&view, "TODO D").clone();
     let view = board
-        .move_card(&d.href, &d.etag, Some("Y"), None)
+        .move_card(&d.href, &d.etag, Some("DONE"), None)
         .await
         .unwrap();
-    assert_eq!(card(&view, "D").task.sort, d.task.sort);
-    assert_eq!(titles(&view, Some("Y")), ["D"]);
+    assert_eq!(card(&view, "DONE D").task.sort, d.task.sort);
+    assert_eq!(titles(&view, Some("DONE")), ["DONE D"]);
 }
 
 #[tokio::test]
@@ -446,7 +456,8 @@ async fn a_card_is_created_completed_and_deleted_on_the_server() {
         column: Some("ANFRAGE".into()),
     };
     let view = board.create(new).await.unwrap();
-    let created = card(&view, "Petersen Kirschbaum").clone();
+    // Created in a column, the card carries its keyword like a dragged one.
+    let created = card(&view, "ANFRAGE Petersen Kirschbaum").clone();
     assert_eq!(created.column.as_deref(), Some("ANFRAGE"));
     assert_eq!(created.task.tags, ["ANFRAGE", "Privat"]);
     assert_eq!(created.task.due.as_deref(), Some("2026-12-10"));
@@ -455,7 +466,11 @@ async fn a_card_is_created_completed_and_deleted_on_the_server() {
         "sorts where other clients put a new task"
     );
 
-    // A keyword in the title overrules the column the card was created in.
+    // A title that names a column overrules the column the card was created in.
+    board
+        .set_columns(&names(&["ANFRAGE", "TERMIN"]))
+        .await
+        .unwrap();
     let keyworded = NewCard {
         title: "TERMIN Hansen".into(),
         column: Some("ANFRAGE".into()),
@@ -465,8 +480,17 @@ async fn a_card_is_created_completed_and_deleted_on_the_server() {
     let termin = card(&view, "TERMIN Hansen");
     assert_eq!(
         (termin.column.as_deref(), termin.task.tags.as_slice()),
-        (None, &names(&["TERMIN"])[..])
+        (Some("TERMIN"), &names(&["TERMIN"])[..])
     );
+    // A first word in capitals that names none stays, behind the keyword.
+    let capitals = NewCard {
+        title: "PV Anlage".into(),
+        column: Some("ANFRAGE".into()),
+        ..NewCard::default()
+    };
+    let view = board.create(capitals).await.unwrap();
+    let pv = card(&view, "ANFRAGE PV Anlage");
+    assert_eq!(pv.column.as_deref(), Some("ANFRAGE"));
 
     let done = Changes {
         completed: Some(true),
@@ -476,7 +500,7 @@ async fn a_card_is_created_completed_and_deleted_on_the_server() {
         .edit(&created.href, &created.etag, &done)
         .await
         .unwrap();
-    let completed = card(&view, "Petersen Kirschbaum").clone();
+    let completed = card(&view, "ANFRAGE Petersen Kirschbaum").clone();
     assert!(completed.task.completed);
     let stored = server.dav().fetch(&created.href).await.unwrap().data;
     assert!(stored.contains("STATUS:COMPLETED") && stored.contains("PERCENT-COMPLETE:100"));
@@ -485,7 +509,7 @@ async fn a_card_is_created_completed_and_deleted_on_the_server() {
         .delete(&completed.href, &completed.etag)
         .await
         .unwrap();
-    assert_eq!(titles(&view, Some("ANFRAGE")), Vec::<String>::new());
+    assert_eq!(titles(&view, Some("ANFRAGE")), ["ANFRAGE PV Anlage"]);
     let gone = server.dav().fetch(&created.href).await;
     assert!(matches!(gone, Err(DavError::Conflict)), "{gone:?}");
 }
@@ -533,7 +557,7 @@ async fn columns_are_created_reordered_renamed_and_removed() {
         card(&view, "Hansen Fichte").task.tags,
         ["OFFERTE", "Privat"]
     );
-    // A name of two words cannot replace a keyword that titles carry.
+    // A column is one word of letters: its keyword must be readable back.
     let refused = board.rename_column("OFFERTE", "In Arbeit").await;
     assert!(
         matches!(refused, Err(BoardError::Invalid(_))),
