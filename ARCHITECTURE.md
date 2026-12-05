@@ -7,21 +7,50 @@ holds the decisions behind it and the measurements they rest on.
 
 The board holds no task. Every load reads the list from the server, every
 change is one conditional write, and what the page shows afterwards is what
-the server answered. The one thing davboard stores is `davboard.json` in the
-settings directory: the names of the columns, in order. The browser keeps one
-thing of its own, the light or dark pick, where it differs from the system's.
+the server answered. What davboard stores is who is signed in
+(`account.json`, §7) and `davboard.json`: the names of the columns, in order.
 
 **Why:** the list is also edited on the phone and in Thunderbird. A second
 copy would need a sync, and a sync needs conflict rules; a view needs neither.
 
-## 2. One binary, a page on the loopback interface
+**The page keeps a picture of the last load** in the browser's storage
+(`web/src/lib/snapshot.ts`) and shows it while the list is fetched, so a
+start on a slow connection is not a blank page. It is a picture, not a copy
+to work on: the page takes no input until the server has answered, nothing is
+ever written from it, and it is thrown away on sign-out and when the list is
+switched. It holds task titles in the browser profile, as the browser's own
+history does; no credential is near it. The browser also keeps the light or
+dark pick and the language, where they differ from the system's.
 
-`crates/davboard` is the whole app: it serves the page embedded from
-`web/dist/` on `127.0.0.1` and talks CalDAV on the other side. The browser
-never sees the app password and never talks to the CalDAV server.
+## 2. A core, and thin shells around it
 
-Every route is guarded (`server.rs`), because a page on any website can send
-requests to `127.0.0.1`:
+`crates/davboard` is one binary in three layers:
+
+| Layer | Modules | Knows |
+|---|---|---|
+| Core | `ical`, `task`, `order`, `stage`, `dav`, `board`, `settings` | CalDAV and the rules — nothing about a browser, a terminal or a keyring |
+| Session | `account`, `secrets`, `login`, `session`, `setup` | who is signed in, where the password is, how to sign in and out |
+| Shells | `server` (the page on `127.0.0.1`), `cli` (JSON on the command line) | how one kind of caller asks |
+
+Both shells call the same `Board` and the same `setup` functions, so a rule
+holds for the page, for a script and for an agent alike, and a third shell —
+an app window, an MCP server (ROADMAP.md) — is a new file in the last row.
+The page (`web/`) is embedded from `web/dist/`; its look is in one file of
+design tokens (`web/src/tokens.css`), its texts in one file per concern
+(`web/src/lib/messages.ts`), so a new look or a new language touches neither
+the board's logic nor the server.
+
+**The command line is the complete interface on its own.** Every card and
+column operation the page offers is a command that talks CalDAV directly,
+with the access from the keyring: no board has to run, and no browser or
+mail client is involved. It answers in JSON, fails with a code per kind of
+failure, never prompts, and has no command that prints the password.
+**Why:** an agent must be able to work on the list from a shell, and a
+credential an agent can read is one it knows.
+
+The browser never sees the app password and never talks to the CalDAV
+server. Every route of the local server is guarded (`server.rs`), because a
+page on any website can send requests to `127.0.0.1`:
 
 | Guard | Stops |
 |---|---|
@@ -118,14 +147,54 @@ renumbers the column only when no integer is left between two cards
 (`order.rs`). A new card in an empty column gets Nextcloud's default, so it
 sorts the same there.
 
-## 7. The password is never in a file
+## 7. The password is in the system keyring, and nowhere else
 
-`.env` holds the server, the user, the list and the settings directory. The
-app password lives in Bitwarden and, for the hours a `just login` grants, in
-the kernel keyring through `secret-session`; the binary asks it at start
-(`config.rs`). `DAVBOARD_PASS` in the environment overrides that for the demo
-and the tests, which run against a server without accounts, and the gate
-refuses the variable in `.env` (`scripts/project_checks.py`).
+davboard is a device app, like a mail client: it holds an access of its own
+on the machine it runs on.
+
+- **Signing in to a Nextcloud is its Login Flow v2** (`login.rs`): the board
+  asks the server for a login page, the user signs in there in the browser —
+  second factor included — and the server hands the board an app password
+  made for it, named after the device. The user's password never passes
+  through davboard, and the app password can be revoked in the Nextcloud's
+  security settings without touching any other device. The login page and
+  the poll address must be on the server that was asked; anything else is
+  refused.
+- **Any other CalDAV server** takes address, user name and an app password,
+  typed once into the board's form or piped into `davboard login`. Plain
+  `http` is refused except for this machine. This form is the one place a
+  password crosses the page.
+- **The app password goes into the operating system's keyring** — the Secret
+  Service on Linux, the Keychain on macOS, the Credential Manager on Windows
+  (`secrets.rs`, the `keyring` crate) — under the service `davboard`.
+  `account.json` in the configuration directory holds server, user and the
+  chosen list, never the password.
+- **Without a keyring the password lasts for the run.** The page says so; it
+  is never written to a file as a fallback. On the command line, where a run
+  is one command, a sign-in without a keyring is refused, and a command that
+  cannot reach the keyring says exactly that and exits with its own code
+  (4) instead of asking.
+- **Signing out revokes.** For a Nextcloud account the board deletes its app
+  password on the server, then forgets account and password here; if the
+  server cannot be reached it says what is left behind and where to remove
+  it.
+
+**Why not a file, and why not `secret-session`:** a secret in a file is in
+every backup and readable by every agent on the machine; and the house's
+RAM store for repository credentials asks for the password at a terminal
+every few hours, which is right for a credential that can order or delete
+things across a business and wrong for a board a non-developer opens from
+the application menu.
+
+**Checked, 2026-12-05:** against KWallet's Secret Service on this machine a
+throwaway entry was stored, read back by a second process and deleted
+(`tests/keyring.rs`, run by hand); with the session bus pointed nowhere the
+same code reports the keyring as unreachable instead of failing later.
+
+`DAVBOARD_URL`, `_USER`, `_PASS` and `_LIST` in the environment give an
+account whole and bypass both file and keyring: that is the demo and the
+tests, which run against a server without accounts. The gate refuses
+`DAVBOARD_PASS` in `.env` (`scripts/project_checks.py`).
 
 ## 8. The Python package is the test server
 

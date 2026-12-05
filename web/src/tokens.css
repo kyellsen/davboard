@@ -1,0 +1,102 @@
+/*
+ * The design tokens: every colour, radius, blur, shadow, distance and
+ * duration the page uses is named here and nowhere else. A new look is a
+ * change to this file.
+ *
+ * The look is translucent panes over a calm wash of colour — depth from
+ * blur and soft shadow, one accent, generous radii. Colours are
+ * `light-dark()` pairs; `color-scheme` on <html> decides the side
+ * (lib/theme.ts). The three media queries at the end take the glass away for
+ * people who asked their system for less transparency, more contrast or
+ * less motion.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* ── Colour ─────────────────────────────────────────────────────────── */
+  --accent: light-dark(#0b7a5c, #5ad6ab);
+  --on-accent: light-dark(#ffffff, #05261b);
+  --text: light-dark(#17201c, #eef2ef);
+  --muted: light-dark(#5d6964, #a2ada8);
+  --danger: light-dark(#b3392b, #ff9a8a);
+  --today: light-dark(#8a5a00, #f0c56a);
+
+  /* The wash behind everything: a base and three soft lights. */
+  --bg: light-dark(#eef1ee, #0e1412);
+  --wash-a: light-dark(#bfe6d6, #123c30);
+  --wash-b: light-dark(#cfdcf5, #17274a);
+  --wash-c: light-dark(#f3e2c6, #3a2a18);
+
+  /* Glass: what a pane lays over the wash, and the light on its edge. */
+  --glass: light-dark(rgb(255 255 255 / 0.5), rgb(40 48 45 / 0.5));
+  --glass-strong: light-dark(rgb(255 255 255 / 0.72), rgb(30 37 35 / 0.74));
+  --glass-edge: light-dark(rgb(255 255 255 / 0.75), rgb(255 255 255 / 0.11));
+  --line: light-dark(rgb(20 40 32 / 0.11), rgb(255 255 255 / 0.1));
+  --card: light-dark(rgb(255 255 255 / 0.9), rgb(52 61 58 / 0.86));
+  --card-hover: light-dark(#ffffff, rgb(62 72 68 / 0.95));
+  --field: light-dark(rgb(255 255 255 / 0.7), rgb(0 0 0 / 0.24));
+  --chip: light-dark(rgb(20 40 32 / 0.07), rgb(255 255 255 / 0.09));
+  --veil: light-dark(rgb(20 30 26 / 0.22), rgb(0 0 0 / 0.5));
+
+  /* ── Shape ──────────────────────────────────────────────────────────── */
+  --radius-pane: 22px;
+  --radius-card: 14px;
+  --radius-control: 11px;
+  --radius-pill: 999px;
+
+  /* ── Depth ──────────────────────────────────────────────────────────── */
+  --backdrop: blur(26px) saturate(1.7);
+  --shadow-pane:
+    0 1px 1px rgb(0 0 0 / 0.03), 0 10px 30px light-dark(rgb(20 50 40 / 0.08), rgb(0 0 0 / 0.3));
+  --shadow-card: 0 1px 2px light-dark(rgb(20 50 40 / 0.08), rgb(0 0 0 / 0.28));
+  --shadow-lift:
+    0 2px 4px light-dark(rgb(20 50 40 / 0.08), rgb(0 0 0 / 0.3)),
+    0 12px 28px light-dark(rgb(20 50 40 / 0.16), rgb(0 0 0 / 0.42));
+  --shadow-dialog: 0 24px 70px light-dark(rgb(20 50 40 / 0.24), rgb(0 0 0 / 0.6));
+
+  /* ── Space ──────────────────────────────────────────────────────────── */
+  --gap: 0.85rem;
+  --pad: 0.75rem;
+  --lane-width: 19rem;
+
+  /* ── Motion ─────────────────────────────────────────────────────────── */
+  --quick: 130ms;
+  --smooth: 240ms;
+  --ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+
+  /* ── Type: the system's own face, nothing shipped ───────────────────── */
+  --font: system-ui, -apple-system, 'Segoe UI', 'Noto Sans', 'Helvetica Neue', sans-serif;
+  --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Noto Sans Mono', monospace;
+}
+
+/* Solid panes for people who asked for less transparency or more contrast. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --backdrop: none;
+    --glass: light-dark(#f7f9f7, #1d2422);
+    --glass-strong: light-dark(#ffffff, #202826);
+    --card: light-dark(#ffffff, #2c3532);
+    --card-hover: light-dark(#ffffff, #343e3a);
+    --field: light-dark(#ffffff, #151b19);
+    --wash-a: transparent;
+    --wash-b: transparent;
+    --wash-c: transparent;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --muted: light-dark(#2f3a35, #d5ddd9);
+    --line: light-dark(rgb(0 0 0 / 0.55), rgb(255 255 255 / 0.6));
+    --glass-edge: var(--line);
+    --accent: light-dark(#075540, #8cf0cb);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --quick: 0ms;
+    --smooth: 0ms;
+  }
+}

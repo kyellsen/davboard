@@ -1,104 +1,92 @@
-//! Configuration, read once at the entry point and passed down.
+//! What the environment says, read once at the entry point and passed down.
 //!
-//! `just` loads the repository's `.env` — server, user, list, settings
-//! directory — before it starts the binary. The app password is not in
-//! `.env`: `just login` keeps it in RAM through `secret-session`
-//! (`linux_aurora_dx`, `~/.local/bin`), and `load` asks it when the
-//! environment has no value. The environment wins, for the demo and the
-//! tests, which run against a server of their own.
+//! Nothing here is needed to use the board: the account comes from the
+//! sign-in (`account.rs`) and its password from the keyring (`secrets.rs`).
+//! The variables are for the demo and the tests, which run against a server
+//! of their own and must touch neither, and for moving the port or the
+//! directories.
 
-use std::{path::PathBuf, process::Command};
-
-use http::Uri;
-
-/// The name `just login` stores the app password under.
-pub const SECRET: &str = "davboard/caldav-pass";
+use std::path::PathBuf;
 
 /// The port the board listens on unless `DAVBOARD_PORT` says otherwise.
 pub const DEFAULT_PORT: u16 = 4777;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
-    pub url: Uri,
-    pub user: String,
-    pub password: String,
-    /// The path of the task list's collection; empty until one is chosen.
-    pub list: String,
-    pub settings_dir: PathBuf,
+    /// Where `account.json` lives.
+    pub config_dir: PathBuf,
+    /// `DAVBOARD_SETTINGS_DIR`: where `davboard.json` lives, over whatever
+    /// the account says.
+    pub settings_dir: Option<PathBuf>,
     /// 0 lets the system pick a free port.
     pub port: u16,
     pub open_browser: bool,
+    /// False keeps the password in memory only (`DAVBOARD_NO_KEYRING`).
+    pub keyring: bool,
+    /// An account given whole by the environment: nothing is read from or
+    /// written to the configuration directory or the keyring.
+    pub fixed: Option<Fixed>,
 }
 
-/// The value `just login` left in RAM under `name`, if any.
-#[must_use]
-pub fn ram_secret(name: &str) -> Option<String> {
-    let output = Command::new("secret-session")
-        .args(["get", name])
-        .output()
-        .ok()?;
-    let value = String::from_utf8(output.stdout).ok()?;
-    let value = value.trim_end_matches('\n');
-    (output.status.success() && !value.is_empty()).then(|| value.to_owned())
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fixed {
+    pub url: String,
+    pub user: String,
+    pub password: String,
+    pub list: String,
 }
 
-/// Builds the configuration from `env`; the password `env` lacks comes from
-/// `secret`. The error names everything that is missing at once.
+/// Builds the configuration from `env`. `default_config_dir` is the system's
+/// place for an app's configuration.
 pub fn load(
     env: impl Fn(&str) -> Option<String>,
-    secret: impl Fn(&str) -> Option<String>,
+    default_config_dir: Option<PathBuf>,
 ) -> Result<Config, String> {
     let get = |name: &str| {
         env(name)
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty())
     };
-    let mut missing = Vec::new();
-    let url = get("DAVBOARD_URL");
-    let user = get("DAVBOARD_USER");
-    if url.is_none() {
-        missing.push("DAVBOARD_URL (.env)");
-    }
-    if user.is_none() {
-        missing.push("DAVBOARD_USER (.env)");
-    }
-    let password = get("DAVBOARD_PASS").or_else(|| secret(SECRET));
-    if password.is_none() {
-        missing.push("the app password (`just login`)");
-    }
-    if !missing.is_empty() {
-        return Err(format!("missing: {}", missing.join(", ")));
-    }
-    let url = url.unwrap_or_default();
-    let url: Uri = url
-        .parse()
-        .ok()
-        .filter(|uri: &Uri| uri.scheme().is_some() && uri.host().is_some())
-        .ok_or_else(|| format!("DAVBOARD_URL is not a URL: {url}"))?;
+    let home = get("HOME").unwrap_or_default();
+    let path = |text: String| match text.strip_prefix("~/") {
+        Some(rest) => PathBuf::from(&home).join(rest),
+        None => PathBuf::from(text),
+    };
+    let config_dir = get("DAVBOARD_CONFIG_DIR")
+        .map(&path)
+        .or_else(|| default_config_dir.map(|dir| dir.join("davboard")))
+        .ok_or("no configuration directory: set DAVBOARD_CONFIG_DIR")?;
     let port = match get("DAVBOARD_PORT") {
         Some(port) => port
             .parse()
             .map_err(|_| format!("DAVBOARD_PORT is not a port: {port}"))?,
         None => DEFAULT_PORT,
     };
-    let home = get("HOME").unwrap_or_default();
-    let settings_dir = match get("DAVBOARD_SETTINGS_DIR") {
-        Some(dir) => match dir.strip_prefix("~/") {
-            Some(rest) => PathBuf::from(&home).join(rest),
-            None => PathBuf::from(dir),
-        },
-        None => get("XDG_CONFIG_HOME")
-            .map_or_else(|| PathBuf::from(&home).join(".config"), PathBuf::from)
-            .join("davboard"),
+    let fixed = match get("DAVBOARD_URL") {
+        None => None,
+        Some(url) => {
+            let (Some(user), Some(password)) = (get("DAVBOARD_USER"), get("DAVBOARD_PASS")) else {
+                return Err(
+                    "DAVBOARD_URL is set, so DAVBOARD_USER and DAVBOARD_PASS must be too. \
+                     These variables are for tests; to use the board, unset them and sign in"
+                        .into(),
+                );
+            };
+            Some(Fixed {
+                url,
+                user,
+                password,
+                list: get("DAVBOARD_LIST").unwrap_or_default(),
+            })
+        }
     };
     Ok(Config {
-        url,
-        user: user.unwrap_or_default(),
-        password: password.unwrap_or_default(),
-        list: get("DAVBOARD_LIST").unwrap_or_default(),
-        settings_dir,
+        config_dir,
+        settings_dir: get("DAVBOARD_SETTINGS_DIR").map(&path),
         port,
         open_browser: get("DAVBOARD_NO_BROWSER").is_none(),
+        keyring: get("DAVBOARD_NO_KEYRING").is_none() && fixed.is_none(),
+        fixed,
     })
 }
 
@@ -115,60 +103,53 @@ mod tests {
         }
     }
 
-    const BASE: [(&str, &str); 3] = [
-        ("DAVBOARD_URL", "https://cloud.example.org/remote.php/dav/"),
-        ("DAVBOARD_USER", "kim"),
-        ("HOME", "/home/kim"),
-    ];
-
     #[test]
-    fn the_password_comes_from_ram_unless_the_environment_has_one() {
-        let from_ram = load(env(&BASE), |name| {
-            (name == SECRET).then(|| "ram".to_owned())
-        })
-        .unwrap();
-        assert_eq!(from_ram.password, "ram");
-        assert_eq!(from_ram.port, DEFAULT_PORT);
+    fn an_empty_environment_is_the_everyday_case() {
+        let config = load(env(&[]), Some("/home/kim/.config".into())).unwrap();
         assert_eq!(
-            from_ram.settings_dir,
+            config.config_dir,
             PathBuf::from("/home/kim/.config/davboard")
         );
-        assert!(from_ram.open_browser);
-
-        let mut pairs = BASE.to_vec();
-        pairs.push(("DAVBOARD_PASS", "env"));
-        let from_env = load(env(&pairs), |_| Some("ram".to_owned())).unwrap();
-        assert_eq!(from_env.password, "env");
+        assert_eq!(config.port, DEFAULT_PORT);
+        assert_eq!(config.settings_dir, None);
+        assert!(config.keyring && config.open_browser);
+        assert_eq!(config.fixed, None);
     }
 
     #[test]
-    fn everything_missing_is_named_at_once() {
-        let error = load(env(&[]), |_| None).unwrap_err();
-        assert!(error.contains("DAVBOARD_URL"), "{error}");
-        assert!(error.contains("DAVBOARD_USER"), "{error}");
-        assert!(error.contains("just login"), "{error}");
-    }
-
-    #[test]
-    fn a_tilde_in_the_settings_directory_is_the_home_directory() {
-        let mut pairs = BASE.to_vec();
-        pairs.push(("DAVBOARD_SETTINGS_DIR", "~/data/boards"));
-        pairs.push(("DAVBOARD_PORT", "0"));
-        let config = load(env(&pairs), |_| Some("x".to_owned())).unwrap();
-        assert_eq!(config.settings_dir, PathBuf::from("/home/kim/data/boards"));
+    fn an_account_from_the_environment_keeps_keyring_and_files_out() {
+        let config = load(
+            env(&[
+                ("DAVBOARD_URL", "http://127.0.0.1:5232/"),
+                ("DAVBOARD_USER", "demo"),
+                ("DAVBOARD_PASS", "demo"),
+                ("DAVBOARD_LIST", "/demo/tasks/"),
+                ("DAVBOARD_SETTINGS_DIR", "~/board"),
+                ("DAVBOARD_PORT", "0"),
+                ("DAVBOARD_NO_BROWSER", "1"),
+                ("HOME", "/home/kim"),
+            ]),
+            Some("/home/kim/.config".into()),
+        )
+        .unwrap();
+        assert!(!config.keyring && !config.open_browser);
         assert_eq!(config.port, 0);
+        assert_eq!(config.settings_dir, Some("/home/kim/board".into()));
+        assert_eq!(config.fixed.unwrap().list, "/demo/tasks/");
     }
 
     #[test]
-    fn a_url_without_a_scheme_is_refused() {
-        let pairs = [
-            ("DAVBOARD_URL", "cloud.example.org"),
-            ("DAVBOARD_USER", "kim"),
-        ];
+    fn half_an_account_and_a_bad_port_are_refused_with_the_variable_s_name() {
+        let half = load(env(&[("DAVBOARD_URL", "http://x/")]), Some("/c".into()));
+        assert!(half.unwrap_err().contains("DAVBOARD_PASS"));
+        let port = load(env(&[("DAVBOARD_PORT", "http")]), Some("/c".into()));
+        assert!(port.unwrap_err().contains("DAVBOARD_PORT"));
         assert!(
-            load(env(&pairs), |_| Some("x".to_owned()))
+            load(env(&[]), None)
                 .unwrap_err()
-                .contains("not a URL")
+                .contains("DAVBOARD_CONFIG_DIR")
         );
+        let moved = load(env(&[("DAVBOARD_CONFIG_DIR", "/elsewhere")]), None).unwrap();
+        assert_eq!(moved.config_dir, PathBuf::from("/elsewhere"));
     }
 }

@@ -38,7 +38,7 @@ SECRET_KEYS = ("DAVBOARD_PASS",)
 
 
 def no_password_in_env() -> None:
-    """Refuse an app password in .env: it comes from `just login`, RAM only.
+    """Refuse an app password in .env: it belongs in the system keyring.
 
     DAVBOARD_PASS exists as an environment override for the test server
     (src/davboard/testserver.py). In .env it would be a credential in a file
@@ -52,7 +52,7 @@ def no_password_in_env() -> None:
         if key.strip() in SECRET_KEYS and value.strip().strip("'\""):
             print(
                 f"❌ .env:{number} sets {key.strip()}. The app password is never kept in a "
-                "file: remove the line and run `just login`."
+                "file: remove the line and sign in on the board, which keeps it in the keyring."
             )
             sys.exit(1)
 

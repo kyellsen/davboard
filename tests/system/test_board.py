@@ -13,6 +13,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -65,32 +66,55 @@ def page(port: int) -> str:
         return str(response.read().decode())
 
 
-@pytest.fixture
-def board() -> Iterator[Board]:
+@contextmanager
+def started(caldav: testserver.Server, environment: dict[str, str]) -> Iterator[Board]:
+    """The binary, running with exactly this environment and nothing inherited.
+
+    It must need no more than its own variables, and no real account, keyring
+    or configuration directory can leak in.
+    """
     assert BINARY.is_file(), f"{BINARY} is missing — `just test-system` builds it"
-    with testserver.running() as caldav:
+    port = testserver.free_port()
+    environment = {**environment, "DAVBOARD_PORT": str(port), "DAVBOARD_NO_BROWSER": "1"}
+    process = subprocess.Popen([BINARY], env=environment, stdout=subprocess.DEVNULL)
+    try:
+        testserver.wait_until_listening(port)
+        token = re.search(r'name="davboard-token" content="([0-9a-f]{64})"', page(port))
+        assert token, "the page carries no token"
+        yield Board(port=port, token=token.group(1), caldav=caldav)
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
+
+
+@pytest.fixture
+def caldav() -> Iterator[testserver.Server]:
+    """A CalDAV server holding the sample tasks, and a columns file for them."""
+    with testserver.running() as server:
         for name, calendar in samples.calendars(date(2027, 1, 30)):
-            caldav.put(name, calendar)
-        settings = caldav.folder / "settings"
+            server.put(name, calendar)
+        settings = server.folder / "settings"
         settings.mkdir()
         (settings / "davboard.json").write_text(json.dumps({"columns": COLUMNS}), encoding="utf-8")
-        port = testserver.free_port()
-        # The whole environment, nothing inherited: the binary must need no
-        # more than its own variables, and no real account can leak in.
-        environment = {
-            **caldav.environment(),
-            "DAVBOARD_PORT": str(port),
-            "DAVBOARD_NO_BROWSER": "1",
-        }
-        process = subprocess.Popen([BINARY], env=environment, stdout=subprocess.DEVNULL)
-        try:
-            testserver.wait_until_listening(port)
-            token = re.search(r'name="davboard-token" content="([0-9a-f]{64})"', page(port))
-            assert token, "the page carries no token"
-            yield Board(port=port, token=token.group(1), caldav=caldav)
-        finally:
-            process.terminate()
-            process.wait(timeout=10)
+        yield server
+
+
+@pytest.fixture
+def board(caldav: testserver.Server) -> Iterator[Board]:
+    """The board on an account the environment gives whole, as the demo runs it."""
+    with started(caldav, caldav.environment()) as running:
+        yield running
+
+
+@pytest.fixture
+def signed_out(caldav: testserver.Server) -> Iterator[Board]:
+    """The board as a first start finds it: no account, and no keyring to ask."""
+    environment = {
+        "DAVBOARD_CONFIG_DIR": str(caldav.folder / "config"),
+        "DAVBOARD_NO_KEYRING": "1",
+    }
+    with started(caldav, environment) as running:
+        yield running
 
 
 def test_the_board_serves_the_list_in_its_columns(board: Board) -> None:
@@ -161,3 +185,66 @@ def test_another_host_name_is_refused(board: Board) -> None:
             while b"\r\n" not in answer and time.monotonic() < deadline:
                 answer += connection.recv(4096)
         assert answer.split(b"\r\n", 1)[0].split()[1] == b"403", answer[:200]
+
+
+def test_a_first_start_leads_from_sign_in_over_the_list_to_the_board(signed_out: Board) -> None:
+    status, state = signed_out.call("GET", "/api/state")
+    assert status == 200
+    assert state["stage"] == "login"
+    assert state["keyring"] is False
+    status, answer = signed_out.call("GET", "/api/board")
+    assert (status, answer["error"]) == (409, "setup")
+
+    # Any CalDAV server: address, user name and app password, proven before stored.
+    account = {"server": signed_out.caldav.url, "user": testserver.USER}
+    status, answer = signed_out.call("POST", "/api/login/password", {**account, "password": ""})
+    assert (status, answer["error"]) == (422, "invalid")
+    status, state = signed_out.call(
+        "POST", "/api/login/password", {**account, "password": testserver.PASSWORD}
+    )
+    assert status == 200
+    assert (state["stage"], state["user"]) == ("list", testserver.USER)
+    status, answer = signed_out.call("GET", "/api/board")
+    assert (status, answer["error"]) == (409, "setup")
+
+    status, lists = signed_out.call("GET", "/api/lists")
+    assert status == 200
+    assert lists == {"chosen": "", "lists": [{"href": testserver.LIST_PATH, "name": "Tasks"}]}
+    status, answer = signed_out.call("PUT", "/api/list", {"href": "/demo/elsewhere/"})
+    assert status != 200
+    status, state = signed_out.call("PUT", "/api/list", {"href": testserver.LIST_PATH})
+    assert (status, state["stage"]) == (200, "board")
+
+    status, view = signed_out.call("GET", "/api/board")
+    assert status == 200
+    assert len(view["cards"]) == len(samples.TASKS)
+    # Without DAVBOARD_SETTINGS_DIR the columns live beside the account: none yet.
+    assert view["columns"] == []
+
+    # The account is on disk, the password is not.
+    stored = (signed_out.caldav.folder / "config" / "account.json").read_text(encoding="utf-8")
+    assert testserver.USER in stored
+    assert "password" not in stored.lower()
+
+    status, state = signed_out.call("POST", "/api/logout")
+    assert (status, state["stage"], state["left_behind"]) == (200, "login", None)
+    assert not (signed_out.caldav.folder / "config" / "account.json").exists()
+    assert signed_out.call("GET", "/api/board")[0] == 409
+
+
+def test_an_address_without_tls_is_refused_before_a_password_is_sent(signed_out: Board) -> None:
+    login = {"server": "http://cloud.example/remote.php/dav", "user": "kim", "password": "secret"}
+
+    status, answer = signed_out.call("POST", "/api/login/password", login)
+
+    assert (status, answer["error"]) == (422, "invalid")
+    assert "unencrypted" in answer["message"]
+    assert signed_out.call("GET", "/api/state")[1]["stage"] == "login"
+
+
+def test_an_account_from_the_environment_cannot_be_signed_out(board: Board) -> None:
+    status, state = board.call("GET", "/api/state")
+    assert (status, state["stage"], state["fixed"]) == (200, "board", True)
+
+    assert board.call("POST", "/api/logout")[0] != 200
+    assert board.call("GET", "/api/board")[0] == 200

@@ -1,6 +1,6 @@
 [project]
 name = "davboard"
-version = "0.1.0"
+version = "0.2.0"
 description = "A local kanban board that is a view and editor on one CalDAV task list"
 authors = [
     { name = "Kyell Jensen" }

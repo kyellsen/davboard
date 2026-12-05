@@ -49,6 +49,9 @@ class Server:
             "DAVBOARD_PASS": PASSWORD,
             "DAVBOARD_LIST": LIST_PATH,
             "DAVBOARD_SETTINGS_DIR": str(self.folder / "settings"),
+            # A fixed account reads no account file; this keeps a signed-out
+            # run (the variables above left out) off the real one as well.
+            "DAVBOARD_CONFIG_DIR": str(self.folder / "config"),
         }
 
     def request(self, method: str, path: str, body: str = "", **headers: str) -> bytes:

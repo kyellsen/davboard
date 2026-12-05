@@ -1,0 +1,567 @@
+//! The command line: the whole board without the page, for agents and
+//! scripts.
+//!
+//! Every command talks CalDAV itself, with the password from the keyring, and
+//! goes through the same `Board` as the page — so the stage rules, the owned
+//! properties and the ETag check hold here too. Nothing else has to run: no
+//! board in a browser, no mail client.
+//!
+//! Answers are JSON on standard output. A failure is JSON on standard error,
+//! `{"error": <kind>, "message": <what to do>}`, and an exit code per kind
+//! (`Failure::code`).
+
+use std::{
+    io::Read,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use clap::{Args, Parser, Subcommand};
+use serde_json::{Value, json};
+
+use crate::{
+    board::{Board, BoardError, Card, NewCard, View},
+    login, net,
+    session::{OpenError, Session, blocking},
+    setup,
+    task::Changes,
+};
+
+#[derive(Parser)]
+#[command(
+    name = "davboard",
+    version,
+    about = "A kanban board on one CalDAV task list",
+    long_about = "A kanban board on one CalDAV task list.\n\n\
+        Without a command it opens the board in the browser. The other commands \
+        work on the same list from the shell and answer in JSON; a card's id is \
+        its `uid`.",
+    after_help = "Exit codes: 0 done · 1 server or network · 2 usage · 3 not signed in or no \
+        list chosen · 4 keyring unreachable · 5 changed elsewhere · 6 no such card or column · \
+        7 refused by a rule"
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+pub enum Command {
+    /// Open the board in the browser (what `davboard` alone does)
+    Serve,
+    /// Say who is signed in, on which list, and whether the keyring holds the password
+    Status,
+    /// Sign in: to a Nextcloud in the browser, or with --user to any CalDAV server
+    Login(Login),
+    /// Sign out here and revoke the board's app password on a Nextcloud
+    Logout,
+    /// List the account's task lists
+    Lists,
+    /// Choose the task list the board shows, or where its columns file is kept
+    Use(Use),
+    /// List the cards
+    Cards(Cards),
+    /// Show the columns, or change them
+    Columns {
+        #[command(subcommand)]
+        change: Option<ColumnChange>,
+    },
+    /// Create a card
+    Add(Add),
+    /// Change a card's title, note, due date or tags
+    Edit(Edit),
+    /// Move a card into a column, or to a place within it
+    Move(Move),
+    /// Mark a card as done
+    Complete(Target),
+    /// Mark a completed card as open again
+    Reopen(Target),
+    /// Delete a card on the server, for every device
+    Delete(Target),
+}
+
+#[derive(Args)]
+pub struct Login {
+    /// The server: a Nextcloud's address, or with --user the CalDAV address
+    pub server: String,
+    /// Sign in with user name and app password instead of the Nextcloud login
+    #[arg(long)]
+    pub user: Option<String>,
+    /// Read the app password from standard input (with --user)
+    #[arg(long, requires = "user")]
+    pub password_stdin: bool,
+}
+
+#[derive(Args)]
+pub struct Use {
+    /// The task list: its path or its name, as `davboard lists` prints them
+    pub list: Option<String>,
+    /// Keep davboard.json, the columns, in this directory (a synced folder shares the board)
+    #[arg(long)]
+    pub settings_dir: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub struct Cards {
+    /// Only the cards of this column
+    #[arg(long, conflicts_with = "no_column")]
+    pub column: Option<String>,
+    /// Only the cards in no column
+    #[arg(long)]
+    pub no_column: bool,
+    /// Completed cards too
+    #[arg(long)]
+    pub all: bool,
+}
+
+#[derive(Subcommand)]
+pub enum ColumnChange {
+    /// Set all columns, in this order
+    Set { names: Vec<String> },
+    /// Add a column at the end
+    Add { name: String },
+    /// Rename a column, with its tag and its keyword on every card
+    Rename { from: String, to: String },
+    /// Remove a column; its cards keep tag and title
+    Remove { name: String },
+}
+
+#[derive(Args)]
+pub struct Add {
+    /// The title, without the column's keyword: --column puts it in front
+    pub title: String,
+    /// The column to put it in; without it the title's first word decides
+    #[arg(long)]
+    pub column: Option<String>,
+    /// A note under the title
+    #[arg(long)]
+    pub note: Option<String>,
+    /// YYYY-MM-DD, or YYYY-MM-DDTHH:MM:SSZ
+    #[arg(long)]
+    pub due: Option<String>,
+    /// A tag; repeat for more
+    #[arg(long = "tag")]
+    pub tags: Vec<String>,
+}
+
+#[derive(Args)]
+pub struct Target {
+    /// The card's uid
+    pub id: String,
+    /// Refuse unless the card still has this etag
+    #[arg(long)]
+    pub if_etag: Option<String>,
+}
+
+#[derive(Args)]
+pub struct Edit {
+    #[command(flatten)]
+    pub target: Target,
+    /// The whole new title, keyword included
+    #[arg(long)]
+    pub title: Option<String>,
+    /// The note; an empty one removes it
+    #[arg(long)]
+    pub note: Option<String>,
+    /// YYYY-MM-DD, YYYY-MM-DDTHH:MM:SSZ, or empty for none
+    #[arg(long)]
+    pub due: Option<String>,
+    /// Add a tag; repeat for more
+    #[arg(long = "add-tag")]
+    pub add_tags: Vec<String>,
+    /// Remove a tag; repeat for more
+    #[arg(long = "remove-tag")]
+    pub remove_tags: Vec<String>,
+}
+
+#[derive(Args)]
+pub struct Move {
+    #[command(flatten)]
+    pub target: Target,
+    /// The column to move into
+    #[arg(
+        long,
+        conflicts_with = "no_column",
+        required_unless_present = "no_column"
+    )]
+    pub column: Option<String>,
+    /// Move out of every column
+    #[arg(long)]
+    pub no_column: bool,
+    /// Place it in front of this card (its uid); without it, at the end
+    #[arg(long)]
+    pub before: Option<String>,
+}
+
+/// Why a command failed.
+#[derive(Debug)]
+pub enum Failure {
+    Board(BoardError),
+    Open(OpenError),
+    NotFound(String),
+    Usage(String),
+}
+
+impl From<BoardError> for Failure {
+    fn from(error: BoardError) -> Self {
+        Failure::Board(error)
+    }
+}
+
+impl From<OpenError> for Failure {
+    fn from(error: OpenError) -> Self {
+        Failure::Open(error)
+    }
+}
+
+impl Failure {
+    /// The exit code: one per thing a caller can do about it.
+    #[must_use]
+    pub fn code(&self) -> u8 {
+        match self {
+            Failure::Board(BoardError::Server(_)) | Failure::Open(OpenError::Other(_)) => 1,
+            Failure::Usage(_) => 2,
+            Failure::Open(OpenError::NotSignedIn | OpenError::NoList) => 3,
+            Failure::Open(OpenError::Keyring(_)) => 4,
+            Failure::Board(BoardError::Conflict) => 5,
+            Failure::NotFound(_) => 6,
+            Failure::Board(BoardError::Invalid(_)) => 7,
+        }
+    }
+
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self.code() {
+            1 => "server",
+            2 => "usage",
+            3 => "setup",
+            4 => "keyring",
+            5 => "conflict",
+            6 => "not_found",
+            _ => "invalid",
+        }
+    }
+
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Failure::Board(error) => error.to_string(),
+            Failure::Open(error) => error.to_string(),
+            Failure::NotFound(message) | Failure::Usage(message) => message.clone(),
+        }
+    }
+}
+
+type Done = Result<Value, Failure>;
+
+/// Runs one command other than `serve` and returns what to print.
+pub async fn run(command: Command, session: &Arc<Session>) -> Done {
+    match command {
+        Command::Serve => Err(Failure::Usage(
+            "serve is started by the binary itself".into(),
+        )),
+        Command::Status => {
+            let session = session.clone();
+            Ok(json!(blocking(move || session.status()).await))
+        }
+        Command::Login(arguments) => sign_in(arguments, session).await,
+        Command::Logout => {
+            let http = net::client().map_err(OpenError::Other)?;
+            let left_behind = setup::sign_out(session, &http).await?;
+            Ok(json!({"signed_out": true, "left_behind": left_behind}))
+        }
+        Command::Lists => {
+            let (account, lists) = setup::lists(session).await?;
+            Ok(lists
+                .into_iter()
+                .map(|list| {
+                    json!({
+                        "chosen": list.href.trim_end_matches('/') == account.list.trim_end_matches('/'),
+                        "href": list.href,
+                        "name": list.name,
+                    })
+                })
+                .collect())
+        }
+        Command::Use(arguments) => choose(arguments, session).await,
+        board_command => {
+            let held = session.clone();
+            let mut board = blocking(move || held.board()).await?;
+            let view = board.load().await?;
+            on_board(board_command, &mut board, view).await
+        }
+    }
+}
+
+async fn sign_in(arguments: Login, session: &Arc<Session>) -> Done {
+    // A password kept for this run only is gone when the command ends, so
+    // without a keyring there is nothing a login here could leave behind.
+    let held = session.clone();
+    if session.config.fixed.is_none() && !blocking(move || held.keeps_passwords()).await {
+        return Err(OpenError::Keyring(
+            "The system keyring cannot be reached, so a sign-in could not be kept. Run this \
+             in an unlocked desktop session of this user, or sign in on the board's page."
+                .into(),
+        )
+        .into());
+    }
+    let kept = if let Some(user) = arguments.user {
+        if !arguments.password_stdin {
+            return Err(Failure::Usage(
+                "with --user, pass --password-stdin and pipe the app password in".into(),
+            ));
+        }
+        let mut password = String::new();
+        std::io::stdin()
+            .read_to_string(&mut password)
+            .map_err(|e| Failure::Usage(format!("reading the password: {e}")))?;
+        setup::password(
+            session,
+            &arguments.server,
+            &user,
+            password.trim_end_matches(['\r', '\n']),
+        )
+        .await?
+    } else {
+        let http = net::client().map_err(OpenError::Other)?;
+        let server = login::server_address(&arguments.server).map_err(OpenError::Other)?;
+        let device = login::device_name();
+        let flow = login::start(&http, &server, &device)
+            .await
+            .map_err(OpenError::Other)?;
+        eprintln!(
+            "Sign in on this page — it opens in your browser:\n\n  {}\n",
+            flow.login_url
+        );
+        let _ = open::that_detached(&flow.login_url);
+        let started = Instant::now();
+        let granted = loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if let Some(granted) = login::poll(&http, &flow, &device)
+                .await
+                .map_err(OpenError::Other)?
+            {
+                break granted;
+            }
+            if started.elapsed() > Duration::from_mins(20) {
+                return Err(OpenError::Other(
+                    "The login was not finished within 20 minutes. Start it again.".into(),
+                )
+                .into());
+            }
+        };
+        setup::nextcloud(session, granted).await?
+    };
+    let session = session.clone();
+    let mut status = json!(blocking(move || session.status()).await);
+    status["password_kept"] = json!(kept);
+    Ok(status)
+}
+
+async fn choose(arguments: Use, session: &Arc<Session>) -> Done {
+    if arguments.list.is_none() && arguments.settings_dir.is_none() {
+        return Err(Failure::Usage("name a task list, or --settings-dir".into()));
+    }
+    if let Some(wanted) = &arguments.list {
+        let (_, lists) = setup::lists(session).await?;
+        let path = |href: &str| href.trim_end_matches('/').to_owned();
+        let mut named = lists.iter().filter(|list| {
+            path(&list.href) == path(wanted) || list.name.to_lowercase() == wanted.to_lowercase()
+        });
+        let (Some(list), None) = (named.next(), named.next()) else {
+            let all: Vec<String> = lists
+                .iter()
+                .map(|list| format!("{} ({})", list.href, list.name))
+                .collect();
+            return Err(Failure::NotFound(format!(
+                "“{wanted}” names not exactly one task list; there are: {}",
+                all.join(", ")
+            )));
+        };
+        setup::choose(session, &list.href).await?;
+    }
+    if let Some(dir) = arguments.settings_dir {
+        let session = session.clone();
+        blocking(move || session.update(|account| account.settings_dir = Some(dir))).await?;
+    }
+    let session = session.clone();
+    Ok(json!(blocking(move || session.status()).await))
+}
+
+fn find<'a>(view: &'a View, target: &Target) -> Result<&'a Card, Failure> {
+    let card = view
+        .cards
+        .iter()
+        .find(|card| card.task.uid == target.id)
+        .ok_or_else(|| Failure::NotFound(format!("no card with the uid {}", target.id)))?;
+    match &target.if_etag {
+        Some(etag) if *etag != card.etag => Err(BoardError::Conflict.into()),
+        _ => Ok(card),
+    }
+}
+
+fn column<'a>(view: &'a View, name: &str) -> Result<&'a str, Failure> {
+    view.columns
+        .iter()
+        .find(|column| column.to_lowercase() == name.to_lowercase())
+        .map(String::as_str)
+        .ok_or_else(|| {
+            Failure::NotFound(format!(
+                "no column “{name}”; the columns are: {}",
+                view.columns.join(", ")
+            ))
+        })
+}
+
+fn card(view: &View, uid: &str) -> Done {
+    view.cards
+        .iter()
+        .find(|card| card.task.uid == uid)
+        .map(|card| json!(card))
+        .ok_or_else(|| Failure::NotFound(format!("the card {uid} is gone")))
+}
+
+fn columns(view: &View) -> Value {
+    json!({"columns": view.columns, "suggestions": view.suggestions})
+}
+
+async fn on_board(command: Command, board: &mut Board, view: View) -> Done {
+    match command {
+        Command::Cards(filter) => {
+            let wanted = match &filter.column {
+                Some(name) => Some(Some(column(&view, name)?.to_owned())),
+                None if filter.no_column => Some(None),
+                None => None,
+            };
+            let cards: Vec<&Card> = view
+                .cards
+                .iter()
+                .filter(|card| filter.all || !card.task.completed)
+                .filter(|card| wanted.as_ref().is_none_or(|column| *column == card.column))
+                .collect();
+            Ok(json!({"list": view.list, "columns": view.columns, "cards": cards}))
+        }
+        Command::Columns { change: None } => Ok(columns(&view)),
+        Command::Columns {
+            change: Some(change),
+        } => change_columns(board, &view, change).await,
+        Command::Add(new) => {
+            let column = match &new.column {
+                Some(name) => Some(column(&view, name)?.to_owned()),
+                None => None,
+            };
+            let before: Vec<&str> = view.cards.iter().map(|c| c.task.uid.as_str()).collect();
+            let after = board
+                .create(NewCard {
+                    title: new.title,
+                    note: new.note.unwrap_or_default(),
+                    due: new.due.unwrap_or_default(),
+                    tags: new.tags,
+                    column,
+                })
+                .await?;
+            after
+                .cards
+                .iter()
+                .find(|card| !before.contains(&card.task.uid.as_str()))
+                .map(|card| json!(card))
+                .ok_or_else(|| Failure::NotFound("the new card is not on the list".into()))
+        }
+        Command::Edit(edit) => change_card(board, &view, edit).await,
+        Command::Move(to) => {
+            let found = find(&view, &to.target)?;
+            let target = match &to.column {
+                Some(name) => Some(column(&view, name)?),
+                None => None,
+            };
+            let before = match &to.before {
+                Some(uid) => Some(
+                    view.cards
+                        .iter()
+                        .find(|card| card.task.uid == *uid)
+                        .map(|card| card.href.as_str())
+                        .ok_or_else(|| Failure::NotFound(format!("no card with the uid {uid}")))?,
+                ),
+                None => None,
+            };
+            let after = board
+                .move_card(&found.href, &found.etag, target, before)
+                .await?;
+            card(&after, &to.target.id)
+        }
+        Command::Complete(target) => complete(board, &view, &target, true).await,
+        Command::Reopen(target) => complete(board, &view, &target, false).await,
+        Command::Delete(target) => {
+            let found = find(&view, &target)?;
+            board.delete(&found.href, &found.etag).await?;
+            Ok(json!({"deleted": target.id, "title": found.task.title}))
+        }
+        _ => Err(Failure::Usage("not a command on the board".into())),
+    }
+}
+
+async fn change_columns(board: &mut Board, view: &View, change: ColumnChange) -> Done {
+    let view = match change {
+        ColumnChange::Set { names } => board.set_columns(&names).await?,
+        ColumnChange::Add { name } => {
+            let mut names = view.columns.clone();
+            names.push(name);
+            board.set_columns(&names).await?
+        }
+        ColumnChange::Rename { from, to } => {
+            let from = column(view, &from)?.to_owned();
+            board.rename_column(&from, &to).await?
+        }
+        ColumnChange::Remove { name } => {
+            let name = column(view, &name)?;
+            let names: Vec<String> = view
+                .columns
+                .iter()
+                .filter(|column| *column != name)
+                .cloned()
+                .collect();
+            board.set_columns(&names).await?
+        }
+    };
+    Ok(columns(&view))
+}
+
+async fn change_card(board: &mut Board, view: &View, edit: Edit) -> Done {
+    let found = find(view, &edit.target)?;
+    let tags = (!edit.add_tags.is_empty() || !edit.remove_tags.is_empty()).then(|| {
+        let same = |a: &String, b: &String| a.to_lowercase() == b.to_lowercase();
+        let mut tags: Vec<String> = found
+            .task
+            .tags
+            .iter()
+            .filter(|tag| !edit.remove_tags.iter().any(|gone| same(tag, gone)))
+            .cloned()
+            .collect();
+        for tag in &edit.add_tags {
+            if !tags.iter().any(|has| same(has, tag)) {
+                tags.push(tag.clone());
+            }
+        }
+        tags
+    });
+    let changes = Changes {
+        title: edit.title,
+        note: edit.note,
+        due: edit.due,
+        tags,
+        ..Changes::default()
+    };
+    let after = board.edit(&found.href, &found.etag, &changes).await?;
+    card(&after, &edit.target.id)
+}
+
+async fn complete(board: &mut Board, view: &View, target: &Target, done: bool) -> Done {
+    let found = find(view, target)?;
+    let changes = Changes {
+        completed: Some(done),
+        ..Changes::default()
+    };
+    let after = board.edit(&found.href, &found.etag, &changes).await?;
+    card(&after, &target.id)
+}

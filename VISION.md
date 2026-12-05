@@ -12,6 +12,13 @@ board that brings its own database becomes a second place to keep up to date.
 davboard is the board without the second place: it shows the list that
 already exists, and every move on it is a change to that list.
 
+## Who it is for
+
+People who keep their work in a task list and are no developers: the board
+starts from the application menu, signs in on the server's own page, and
+says in plain words what went wrong and what to do. And agents: everything
+the board can do is a command that answers in JSON.
+
 ## The prime directive
 
 **The task list belongs to its tasks' other clients too.** davboard never
@@ -24,7 +31,9 @@ Every design decision is subordinate to this.
 
 ## What it will not become
 
-- **No store of its own.** No cache, no offline copy, no history.
+- **No store of its own.** No offline copy to work on, no history. The
+  page keeps a picture of its last load to start fast, and takes no input
+  until the server has answered (ARCHITECTURE.md §1).
 - **No project management.** No assignees, estimates, swimlanes or reports.
 - **No bookkeeping.** What compares tasks with invoices or quotations belongs
   in `baumpflege`.

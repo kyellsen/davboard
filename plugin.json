@@ -1,0 +1,8 @@
+{
+  "name": "davboard",
+  "description": "Agent skill for reading and changing the kanban board on a CalDAV task list with the davboard command",
+  "author": {
+    "name": "Kyell Jensen"
+  },
+  "repository": "https://github.com/kyellsen/davboard"
+}

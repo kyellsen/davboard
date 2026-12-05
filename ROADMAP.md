@@ -1,22 +1,31 @@
 # davboard — Roadmap
 
-> **Status:** v0.1.0 — a first usable board, proven against Radicale, not yet
-> run against the Nextcloud.
+> **Status:** v0.2.0 — sign-in in the board, the keyring, the command line
+> and the new look are built and proven against test servers; nothing has
+> run against the Nextcloud yet.
 
 ## Milestones
 
 | Version | Milestone | Status |
 | --- | --- | --- |
 | **v0.1.0** | **First usable board** — one list, columns from tags and titles, create, edit, complete, delete, drag and keyboard, conditional writes | Done, against the test server |
-| **v0.1.x** | **Verified on the real list** — the checks below, each needing the login | Open |
+| **v0.2.0** | **For people and agents** — sign-in through the Nextcloud's own page, the access in the system keyring, every operation as a JSON command, a skill for agents, German and English, the translucent look, a desktop launcher | Done, against the test servers |
+| **v0.2.x** | **Verified on the real list** — the checks below, each needing a person at the Nextcloud | Open |
 
-## Not verified yet — needs the Nextcloud login
+## Not verified yet — needs a person and the Nextcloud
 
-Everything in v0.1.0 was driven against Radicale. These are open until someone
-runs them on the real account:
+Everything was driven against Radicale, and the sign-in against a stand-in
+for the Nextcloud's login addresses (`crates/davboard/tests/login.rs`). Open
+until someone runs them on the real account:
 
-- **Connection:** TLS, the app password, and `just lists` finding the task
-  lists from `https://<host>/remote.php/dav`.
+- **The sign-in itself:** Login Flow v2 against the real server — the tab
+  opens, the access appears under *Devices & sessions* as
+  `davboard (<host>)`, the board continues by itself.
+- **Signing out revokes:** the entry is gone from *Devices & sessions*
+  afterwards. The address used (`/ocs/v2.php/core/apppassword`) is from
+  Nextcloud's documentation; no real server has answered it yet.
+- **Connection:** TLS, and the task lists found from
+  `https://<host>/remote.php/dav`.
 - **Nextcloud's validation of a write:** sabre/dav checks more than Radicale
   does. Edit, move and complete one task each and read it back.
 - **Apple Reminders on the same account:** does it keep `CATEGORIES` when it
@@ -24,17 +33,30 @@ runs them on the real account:
   (ARCHITECTURE.md §6.) If it drops tags, the title keyword is the stage that
   survives — which is what rule 1 is for.
 - **Thunderbird:** the same two questions.
-- **A drag with a real mouse.** The board was driven by keyboard and by
-  scripted pointer events; no person has dragged a card yet.
+- **A drag with a real mouse**, and the look on a real screen. The board was
+  driven by keyboard and by scripted pointer events.
+- **The keyring on GNOME, macOS and Windows.** Checked on KWallet only
+  (ARCHITECTURE.md §7).
 
-## Not in v0.1 — TO-BE, nothing below is built
+## Not built — TO-BE, nothing below exists
 
-- **A card linked to a contact** in the CardDAV address book.
-- **A calendar event made from a card**, for an appointment.
-- **More than one list**, side by side or switchable.
-- **Offline use.** The board needs the server for every load and every write.
-- **A browser test of the page.** Drag and keyboard are covered by hand only
-  (LOGBOOK.md, 2026-12-05); the API beneath them is tested.
+- **An MCP server** beside the command line, for agents that cannot run a
+  shell. A third shell over the same core (ARCHITECTURE.md §2).
+- **An app window** instead of a browser tab, and **installable packages**:
+  Flatpak, macOS, Windows. Today the app is built from its checkout, and its
+  desktop launcher comes from `linux_aurora_dx`.
+- **The server's detail texts in German.** The page's own texts are in both
+  languages; the reason a rule refused something comes from the binary in
+  English, inside a translated sentence. Translating it needs message codes
+  between binary and page.
+- **Reading contacts and calendar events** through davboard: a card linked
+  to a contact in the CardDAV address book, a calendar event made from a
+  card.
+- **More than one list**, side by side. The menu switches between lists.
+- **Offline use.** The board needs the server for every write.
+- **A browser test of the page.** Drag, keyboard and the sign-in views are
+  covered by hand only (LOGBOOK.md, 2026-12-05); the API beneath them is
+  tested.
 
 Comparing tasks with Lexware quotations and invoices is not on this list: it
 belongs in `baumpflege`.

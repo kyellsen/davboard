@@ -1,11 +1,7 @@
 //! The CalDAV side: one task list, read and written through `libdav`.
 
 use http::{StatusCode, Uri};
-use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
-use hyper_util::{
-    client::legacy::{Client, connect::HttpConnector},
-    rt::TokioExecutor,
-};
+use hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use libdav::{
     CalDavClient,
     caldav::{
@@ -17,7 +13,9 @@ use libdav::{
 };
 use tower_http::auth::AddAuthorization;
 
-type Http = AddAuthorization<Client<HttpsConnector<HttpConnector>, String>>;
+use crate::net;
+
+type Http = AddAuthorization<net::Client>;
 
 const CALENDAR: &str = "text/calendar; charset=utf-8";
 
@@ -54,7 +52,7 @@ fn failed<E: std::fmt::Display>(what: &str) -> impl FnOnce(WebDavError<E>) -> Da
             DavError::Conflict
         }
         WebDavError::BadStatusCode(StatusCode::UNAUTHORIZED) => DavError::Server(format!(
-            "{what}: the server refused the credentials (401) — `just login`, or check DAVBOARD_USER"
+            "{what}: the server refused the sign-in (401). The app password may have been revoked — sign in again"
         )),
         other => DavError::Server(format!("{what}: {other}")),
     }
@@ -70,12 +68,7 @@ impl Dav {
     /// `list` is the path of the task list's collection; it may be empty for
     /// a client that only looks for lists.
     pub fn new(url: &Uri, user: &str, password: &str, list: &str) -> Result<Dav, DavError> {
-        let connector = HttpsConnectorBuilder::new()
-            .with_native_roots()
-            .map_err(|e| DavError::Server(format!("no TLS root certificates: {e}")))?
-            .https_or_http()
-            .enable_http1()
-            .build();
+        let connector = net::connector().map_err(DavError::Server)?;
         let http = Client::builder(TokioExecutor::new()).build(connector);
         let http = AddAuthorization::basic(http, user, password);
         let mut list = list.to_owned();

@@ -4,30 +4,14 @@
 # it. A recipe the justfile also defines cannot be overridden from here: just
 # takes the importing file's definition. Pick a new name instead.
 
-# === Session ===
-# The app password lives in Bitwarden and, for the hours a login grants, in
-# RAM -- never in .env. `login` asks for it once at a terminal; secret-session
-# (linux_aurora_dx, ~/.local/bin) keeps it in the kernel keyring and the
-# binary reads it from there (crates/davboard/src/config.rs). It is an app
-# password of its own, revocable in the Nextcloud without touching any other
-# device, so it may stay for days; the cap is a week.
-
-# Keep the CalDAV app password in RAM for N hours (default 12, at most 168)
-[group('app')]
-login hours="12":
-    @secret-session put davboard/caldav-pass --hours {{ hours }} --max-hours 168 --prompt 'CalDAV app password (Bitwarden "Nextcloud app password – davboard")'
-
-# Forget the app password now
-[group('app')]
-logout:
-    @secret-session drop davboard/caldav-pass
-
 # === App ===
 # The frontend is built into web/dist/, which the binary embeds: a debug build
 # reads it from disk at run time, a release build carries it inside. There is
 # no `install` recipe on purpose: the command `davboard` on the PATH is a
-# catalogue entry in linux_aurora_dx that runs `just run` here, so the
-# checkout is the one copy and `.env` is always the one beside it.
+# catalogue entry in linux_aurora_dx that runs scripts/launch.sh here, so the
+# checkout is the one copy of the app. Signing in needs no recipe either: the
+# board asks on its first start and keeps the access in the system keyring
+# (ARCHITECTURE.md §7).
 
 # Build the frontend into web/dist/ when its sources are newer (setup and every recipe below do it)
 [group('app')]
@@ -41,21 +25,24 @@ web:
     if [ -f "$built" ] && [ -z "$(find "${inputs[@]}" -newer "$built" -print -quit)" ]; then
         exit 0
     fi
+    # A clone that never saw `just setup` (the launcher's first start) has no
+    # dependencies yet.
+    [ -d web/node_modules ] || pnpm --dir web install --frozen-lockfile
     pnpm --dir web exec vite build --logLevel warn
 
-# Start the board on the task list .env names and open it in the browser
+# Build the release binary, page included (scripts/launch.sh does it when the checkout moved on)
 [group('app')]
-run: web
-    @cargo run --release --locked
+build: web
+    cargo build --release --locked
+
+# Start the board and open it in the browser; with arguments, one command on the list (`just run cards`)
+[group('app')]
+run *args: web
+    @cargo run --release --locked --quiet -- {{ args }}
 
 alias serve := run
 
-# Print the account's task lists, to choose DAVBOARD_LIST from
-[group('app')]
-lists: web
-    @cargo run --release --locked --quiet -- lists
-
-# Start the board on a throwaway CalDAV server with sample tasks -- no login, nothing kept
+# Start the board on a throwaway CalDAV server with sample tasks -- no sign-in, nothing kept
 [group('app')]
 demo: web
     @cargo build --quiet --locked

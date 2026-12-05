@@ -13,7 +13,10 @@
 //!
 //! Reads are guarded like writes: a task list is private too.
 
-use std::sync::Arc;
+use std::{
+    sync::{Arc, Mutex as Lock},
+    time::{Duration, Instant},
+};
 
 use axum::{
     Json, Router,
@@ -24,12 +27,16 @@ use axum::{
     routing::{get, post, put},
 };
 use rust_embed::RustEmbed;
-use serde::Deserialize;
-use serde_json::json;
-use tokio::sync::Mutex;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard};
 
 use crate::{
     board::{Board, BoardError, NewCard, View},
+    login::{self, Flow},
+    net,
+    session::{OpenError, Session, blocking},
+    setup,
     task::Changes,
 };
 
@@ -39,24 +46,45 @@ pub const TOKEN_HEADER: &str = "x-davboard-token";
 /// What the page's token placeholder looks like before it is served.
 const TOKEN_PLACEHOLDER: &str = "__DAVBOARD_TOKEN__";
 
+/// How long a Nextcloud login may take; the server forgets it after that.
+const LOGIN_WINDOW: Duration = Duration::from_mins(20);
+const LOGIN_POLL: Duration = Duration::from_secs(2);
+
 #[derive(RustEmbed)]
 #[folder = "../../web/dist/"]
 struct Assets;
 
+/// A Nextcloud login that waits for the user, or how the last one ended.
+#[derive(Default, Clone, Serialize)]
+struct Pending {
+    waiting: bool,
+    problem: Option<String>,
+    /// Counts logins, so a watcher that was overtaken knows to stop.
+    #[serde(skip)]
+    number: u64,
+}
+
 pub struct App {
-    board: Mutex<Board>,
+    session: Arc<Session>,
     token: String,
     port: u16,
+    http: net::Client,
+    /// The board on the chosen list; built on first use, dropped when the
+    /// account or the list changes.
+    board: Mutex<Option<Board>>,
+    pending: Lock<Pending>,
 }
 
 impl App {
-    #[must_use]
-    pub fn new(board: Board, token: String, port: u16) -> Arc<App> {
-        Arc::new(App {
-            board: Mutex::new(board),
+    pub fn new(session: Arc<Session>, token: String, port: u16) -> Result<Arc<App>, String> {
+        Ok(Arc::new(App {
+            session,
             token,
             port,
-        })
+            http: net::client()?,
+            board: Mutex::new(None),
+            pending: Lock::new(Pending::default()),
+        }))
     }
 
     /// The two names a browser on this machine may call the server by.
@@ -66,10 +94,33 @@ impl App {
             format!("localhost:{}", self.port),
         ]
     }
+
+    /// The board, opened on first use.
+    async fn board(&self) -> Result<MappedMutexGuard<'_, Board>, Failure> {
+        let mut board = self.board.lock().await;
+        if board.is_none() {
+            let session = self.session.clone();
+            *board = Some(blocking(move || session.board()).await?);
+        }
+        Ok(MutexGuard::map(board, |board| {
+            board.as_mut().expect("opened above")
+        }))
+    }
+
+    fn pending(&self) -> std::sync::MutexGuard<'_, Pending> {
+        self.pending.lock().expect("no panic while held")
+    }
 }
 
 pub fn router(app: Arc<App>) -> Router {
     let api = Router::new()
+        .route("/state", get(state))
+        .route("/login/nextcloud", post(login_nextcloud))
+        .route("/login/password", post(login_password))
+        .route("/login/cancel", post(login_cancel))
+        .route("/logout", post(logout))
+        .route("/lists", get(lists))
+        .route("/list", put(choose_list))
         .route("/board", get(load))
         .route("/tasks", post(create).patch(edit).delete(delete))
         .route("/tasks/move", post(move_card))
@@ -120,22 +171,54 @@ fn refuse(message: &str) -> Response {
         .into_response()
 }
 
-impl IntoResponse for BoardError {
-    fn into_response(self) -> Response {
-        let (status, kind) = match self {
-            BoardError::Conflict => (StatusCode::CONFLICT, "conflict"),
-            BoardError::Invalid(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
-            BoardError::Server(_) => (StatusCode::BAD_GATEWAY, "server"),
-        };
-        (
-            status,
-            Json(json!({"error": kind, "message": self.to_string()})),
-        )
-            .into_response()
+/// What a request can fail with, and how the page hears of it: `setup` sends
+/// it back to the sign-in, `conflict` makes it reload, the rest is shown.
+enum Failure {
+    Board(BoardError),
+    Open(OpenError),
+    Invalid(String),
+}
+
+impl From<BoardError> for Failure {
+    fn from(error: BoardError) -> Self {
+        Failure::Board(error)
     }
 }
 
-type Answer = Result<Json<View>, BoardError>;
+impl From<OpenError> for Failure {
+    fn from(error: OpenError) -> Self {
+        Failure::Open(error)
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        let (status, kind, message) = match self {
+            Failure::Board(BoardError::Conflict) => (
+                StatusCode::CONFLICT,
+                "conflict",
+                BoardError::Conflict.to_string(),
+            ),
+            Failure::Board(BoardError::Invalid(message)) | Failure::Invalid(message) => {
+                (StatusCode::UNPROCESSABLE_ENTITY, "invalid", message)
+            }
+            Failure::Board(BoardError::Server(message))
+            | Failure::Open(OpenError::Other(message)) => {
+                (StatusCode::BAD_GATEWAY, "server", message)
+            }
+            Failure::Open(error @ (OpenError::NotSignedIn | OpenError::NoList)) => {
+                (StatusCode::CONFLICT, "setup", error.to_string())
+            }
+            Failure::Open(OpenError::Keyring(message)) => {
+                (StatusCode::SERVICE_UNAVAILABLE, "keyring", message)
+            }
+        };
+        (status, Json(json!({"error": kind, "message": message}))).into_response()
+    }
+}
+
+type Answer = Result<Json<View>, Failure>;
+type Told = Result<Json<Value>, Failure>;
 
 /// The card a request is about, by address and by the version the page saw.
 #[derive(Deserialize)]
@@ -176,23 +259,162 @@ struct Rename {
     to: String,
 }
 
+// ── Before the board: sign in, choose the list ─────────────────────────
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Nextcloud {
+    server: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Credentials {
+    server: String,
+    user: String,
+    password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Chosen {
+    href: String,
+}
+
+/// Where the session stands, and whether a Nextcloud login is waiting.
+async fn state(State(app): State<Arc<App>>) -> Json<Value> {
+    Json(told(&app).await)
+}
+
+async fn told(app: &Arc<App>) -> Value {
+    let session = app.session.clone();
+    let status = blocking(move || session.status()).await;
+    let pending = app.pending().clone();
+    let mut value = json!(status);
+    value["waiting"] = json!(pending.waiting);
+    value["login_problem"] = json!(pending.problem);
+    value
+}
+
+/// Starts a Nextcloud login and answers with the page to sign in on. The
+/// server then asks the Nextcloud every two seconds whether it is done.
+async fn login_nextcloud(State(app): State<Arc<App>>, Json(body): Json<Nextcloud>) -> Told {
+    let server = login::server_address(&body.server).map_err(Failure::Invalid)?;
+    let device = login::device_name();
+    let flow = login::start(&app.http, &server, &device)
+        .await
+        .map_err(Failure::Invalid)?;
+    let number = {
+        let mut pending = app.pending();
+        *pending = Pending {
+            waiting: true,
+            problem: None,
+            number: pending.number + 1,
+        };
+        pending.number
+    };
+    let login_url = flow.login_url.clone();
+    tokio::spawn(watch(app.clone(), flow, device, number));
+    Ok(Json(json!({"login_url": login_url})))
+}
+
+/// Waits for the user to finish the login in the browser, then stores it.
+async fn watch(app: Arc<App>, flow: Flow, device: String, number: u64) {
+    let started = Instant::now();
+    let mut failures = 0;
+    let problem = loop {
+        tokio::time::sleep(LOGIN_POLL).await;
+        if app.pending().number != number {
+            return; // cancelled, or a newer login took over
+        }
+        match login::poll(&app.http, &flow, &device).await {
+            Ok(Some(granted)) => {
+                break setup::nextcloud(&app.session, granted)
+                    .await
+                    .err()
+                    .map(|e| e.to_string());
+            }
+            Ok(None) if started.elapsed() > LOGIN_WINDOW => {
+                break Some("The login was not finished within 20 minutes. Start it again.".into());
+            }
+            Ok(None) => failures = 0,
+            // One lost answer is the network; five in a row is the server.
+            Err(_) if failures < 4 => failures += 1,
+            Err(message) => break Some(message),
+        }
+    };
+    app.board.lock().await.take();
+    let mut pending = app.pending();
+    if pending.number == number {
+        pending.waiting = false;
+        pending.problem = problem;
+    }
+}
+
+async fn login_cancel(State(app): State<Arc<App>>) -> Json<Value> {
+    {
+        let mut pending = app.pending();
+        *pending = Pending {
+            number: pending.number + 1,
+            ..Pending::default()
+        };
+    }
+    Json(told(&app).await)
+}
+
+async fn login_password(State(app): State<Arc<App>>, Json(body): Json<Credentials>) -> Told {
+    setup::password(&app.session, &body.server, &body.user, &body.password)
+        .await
+        .map_err(|error| match error {
+            OpenError::Other(message) => Failure::Invalid(message),
+            other => Failure::Open(other),
+        })?;
+    app.board.lock().await.take();
+    Ok(Json(told(&app).await))
+}
+
+async fn logout(State(app): State<Arc<App>>) -> Told {
+    let left_behind = setup::sign_out(&app.session, &app.http).await?;
+    app.board.lock().await.take();
+    let mut value = told(&app).await;
+    value["left_behind"] = json!(left_behind);
+    Ok(Json(value))
+}
+
+async fn lists(State(app): State<Arc<App>>) -> Told {
+    let (account, lists) = setup::lists(&app.session).await?;
+    let lists: Vec<Value> = lists
+        .into_iter()
+        .map(|list| json!({"href": list.href, "name": list.name}))
+        .collect();
+    Ok(Json(json!({"chosen": account.list, "lists": lists})))
+}
+
+async fn choose_list(State(app): State<Arc<App>>, Json(body): Json<Chosen>) -> Told {
+    setup::choose(&app.session, &body.href).await?;
+    app.board.lock().await.take();
+    Ok(Json(told(&app).await))
+}
+
+// ── The board ───────────────────────────────────────────────────────────
+
 async fn load(State(app): State<Arc<App>>) -> Answer {
-    Ok(Json(app.board.lock().await.load().await?))
+    Ok(Json(app.board().await?.load().await?))
 }
 
 async fn create(State(app): State<Arc<App>>, Json(new): Json<NewCard>) -> Answer {
-    Ok(Json(app.board.lock().await.create(new).await?))
+    Ok(Json(app.board().await?.create(new).await?))
 }
 
 async fn edit(State(app): State<Arc<App>>, Json(edit): Json<Edit>) -> Answer {
-    let mut board = app.board.lock().await;
+    let mut board = app.board().await?;
     Ok(Json(
         board.edit(&edit.href, &edit.etag, &edit.changes).await?,
     ))
 }
 
 async fn move_card(State(app): State<Arc<App>>, Json(to): Json<Move>) -> Answer {
-    let mut board = app.board.lock().await;
+    let mut board = app.board().await?;
     let view = board
         .move_card(
             &to.href,
@@ -205,29 +427,18 @@ async fn move_card(State(app): State<Arc<App>>, Json(to): Json<Move>) -> Answer 
 }
 
 async fn delete(State(app): State<Arc<App>>, Json(card): Json<Delete>) -> Answer {
-    Ok(Json(
-        app.board
-            .lock()
-            .await
-            .delete(&card.href, &card.etag)
-            .await?,
-    ))
+    let mut board = app.board().await?;
+    Ok(Json(board.delete(&card.href, &card.etag).await?))
 }
 
 async fn set_columns(State(app): State<Arc<App>>, Json(body): Json<Columns>) -> Answer {
-    Ok(Json(
-        app.board.lock().await.set_columns(&body.columns).await?,
-    ))
+    let mut board = app.board().await?;
+    Ok(Json(board.set_columns(&body.columns).await?))
 }
 
 async fn rename_column(State(app): State<Arc<App>>, Json(body): Json<Rename>) -> Answer {
-    Ok(Json(
-        app.board
-            .lock()
-            .await
-            .rename_column(&body.from, &body.to)
-            .await?,
-    ))
+    let mut board = app.board().await?;
+    Ok(Json(board.rename_column(&body.from, &body.to).await?))
 }
 
 /// Serves the embedded frontend; the page itself gets this start's token.

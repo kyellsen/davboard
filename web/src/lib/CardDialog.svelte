@@ -2,6 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import type { Card, Changes, NewCard } from './api';
   import { fromFields, toFields } from './due';
+  import { t } from './i18n.svelte';
 
   type Props = {
     /** The card to edit; null creates one in `column`. */
@@ -60,31 +61,31 @@
 
 <dialog bind:this={element} {onclose} onkeydown={keydown}>
   <form onsubmit={save}>
-    <h2>{card ? 'Edit task' : column ? `New task in ${column}` : 'New task'}</h2>
+    <h2>{card ? t('editTask') : column ? t('newTaskIn', { column }) : t('newCard')}</h2>
     <label>
-      Title
+      {t('title')}
       <!-- svelte-ignore a11y_autofocus -->
       <input bind:value={form.title} required autofocus autocomplete="off" />
     </label>
     <label>
-      Note
+      {t('note')}
       <textarea bind:value={form.note} rows="4"></textarea>
     </label>
     <div class="row">
       <label>
-        Due
+        {t('due')}
         <input type="date" bind:value={form.date} />
       </label>
       <label>
-        Time
+        {t('time')}
         <input type="time" bind:value={form.time} disabled={!form.date} />
       </label>
     </div>
     <label>
-      Tags
+      {t('tags')}
       <input
         bind:value={form.tags}
-        placeholder="comma separated"
+        placeholder={t('tagsPlaceholder')}
         list="known-tags"
         autocomplete="off"
       />
@@ -95,16 +96,16 @@
     {#if card}
       <label class="inline">
         <input type="checkbox" bind:checked={form.completed} />
-        Completed
+        {t('done')}
       </label>
     {/if}
     <footer>
       {#if card}
-        <button type="button" class="danger" onclick={() => ondelete(card)}>Delete</button>
+        <button type="button" class="danger" onclick={() => ondelete(card)}>{t('delete')}</button>
       {/if}
       <span class="spacer"></span>
-      <button type="button" onclick={() => element.close()}>Cancel</button>
-      <button type="submit" class="primary" title="Ctrl+Enter">Save</button>
+      <button type="button" onclick={() => element.close()}>{t('cancel')}</button>
+      <button type="submit" class="primary" title="Ctrl+Enter">{t('save')}</button>
     </footer>
   </form>
 </dialog>

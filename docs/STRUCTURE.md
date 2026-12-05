@@ -49,6 +49,7 @@ docstring saying what it does and which `just` command calls it.
 |---|---|
 | `AGENTS.md` | Entry point for every agent — what applies in this repository; the gate's "Agent Files" stage keeps it readable whole |
 | `.agent/workflows/*.md` | Workflow definitions for autonomous agents |
+| `skills/davboard/SKILL.md` | The skill an agent loads to use the `davboard` command; `plugin.json` at the root names it for harnesses that link the repository. It owns the command's usage for agents — the README links to it |
 
 ## 5. Generated and scrap material
 

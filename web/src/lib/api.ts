@@ -40,10 +40,36 @@ export type NewCard = {
   column: string | null;
 };
 
-/** `conflict`: changed elsewhere, reload. `invalid`: a rule says no. */
+/** Where the session stands before there is a board (session.rs, `Status`). */
+export type State = {
+  /** What is still to do: sign in, choose a list — or `keyring` when it does not answer. */
+  stage: 'login' | 'list' | 'board' | 'keyring';
+  server: string;
+  user: string;
+  list: string;
+  list_name: string;
+  /** Whether the sign-in survives a restart. */
+  keyring: boolean;
+  /** The account comes from the environment (demo, tests) and cannot be changed. */
+  fixed: boolean;
+  /** A Nextcloud login is waiting for the user in the other tab. */
+  waiting: boolean;
+  /** Why the last Nextcloud login ended without a sign-in. */
+  login_problem: string | null;
+  /** After a sign-out: why the access could not be revoked on the server. */
+  left_behind?: string | null;
+};
+
+export type TaskList = { href: string; name: string };
+
+/**
+ * `conflict`: changed elsewhere, reload. `invalid`: a rule says no.
+ * `setup`: nobody is signed in or no list is chosen. `keyring`: it is locked.
+ */
 export class ApiError extends Error {
   constructor(
-    readonly kind: 'conflict' | 'invalid' | 'server' | 'forbidden' | 'network',
+    readonly kind:
+      'conflict' | 'invalid' | 'server' | 'forbidden' | 'network' | 'setup' | 'keyring',
     message: string,
   ) {
     super(message);
@@ -53,7 +79,7 @@ export class ApiError extends Error {
 // The server writes the token of this start into the page (index.html).
 const token = document.querySelector<HTMLMetaElement>('meta[name="davboard-token"]')?.content ?? '';
 
-async function call(method: string, path: string, body?: unknown): Promise<View> {
+async function call<T = View>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
@@ -62,13 +88,13 @@ async function call(method: string, path: string, body?: unknown): Promise<View>
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError('network', 'The board is not running any more — start it again.');
+    throw new ApiError('network', 'davboard is not running any more');
   }
   const answer = await response.json().catch(() => null);
   if (!response.ok) {
     throw new ApiError(answer?.error ?? 'server', answer?.message ?? `HTTP ${response.status}`);
   }
-  return answer as View;
+  return answer as T;
 }
 
 type Ref = Pick<Card, 'href' | 'etag'>;
@@ -83,4 +109,18 @@ export const api = {
   remove: (card: Ref) => call('DELETE', '/tasks', ref(card)),
   setColumns: (columns: string[]) => call('PUT', '/columns', { columns }),
   renameColumn: (from: string, to: string) => call('POST', '/columns/rename', { from, to }),
+};
+
+/** Signing in, choosing the list, signing out. */
+export const setup = {
+  state: () => call<State>('GET', '/state'),
+  /** Starts a Nextcloud login; the answer is the page to sign in on. */
+  nextcloud: (server: string) =>
+    call<{ login_url: string }>('POST', '/login/nextcloud', { server }),
+  cancel: () => call<State>('POST', '/login/cancel'),
+  password: (server: string, user: string, password: string) =>
+    call<State>('POST', '/login/password', { server, user, password }),
+  lists: () => call<{ chosen: string; lists: TaskList[] }>('GET', '/lists'),
+  choose: (href: string) => call<State>('PUT', '/list', { href }),
+  signOut: () => call<State>('POST', '/logout'),
 };

@@ -1,12 +1,13 @@
 <script lang="ts">
   import type { Card } from './api';
   import { label } from './due';
+  import { language, t } from './i18n.svelte';
   import { labels } from './lanes';
 
   type Props = { card: Card; ontoggle: () => void };
   let { card, ontoggle }: Props = $props();
 
-  const due = $derived(label(card.due, new Date()));
+  const due = $derived(label(card.due, new Date(), language.current));
   const rest = $derived(
     card.keyword
       ? card.title.slice(card.title.indexOf(card.keyword) + card.keyword.length)
@@ -18,8 +19,8 @@
   class="check"
   class:done={card.completed}
   tabindex="-1"
-  title={card.completed ? 'Reopen (c)' : 'Complete (c)'}
-  aria-label={card.completed ? 'Reopen' : 'Complete'}
+  title={t(card.completed ? 'reopenKey' : 'completeKey')}
+  aria-label={t(card.completed ? 'reopen' : 'complete')}
   onclick={(e) => {
     e.stopPropagation();
     ontoggle();

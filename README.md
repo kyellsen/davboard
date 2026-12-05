@@ -4,52 +4,71 @@
 
 The tasks stay where they are — in a task list on a CalDAV server, the same
 one the phone and Thunderbird show. davboard draws that list as columns and
-writes every change straight back to the server. It keeps no copy and no
-database; the only thing it stores is which tags are columns, and in which
+writes every change straight back to the server. It keeps no database of its
+own; what it stores is who is signed in, and which tags are columns, in which
 order.
 
 **Author:** Kyell Jensen
 
-## Try it
+## Connect your task list
+
+Start `davboard` — from the application menu, or with the command of the same
+name. Your browser opens the board, and on the first start it asks two things:
+
+1. **Where your Nextcloud is.** Type its address and press *Sign in with
+   Nextcloud*. A tab opens with the Nextcloud's own sign-in page; sign in
+   there as you always do and allow access for "davboard". The board never
+   sees your password: the Nextcloud hands it an access of its own, listed
+   under *Settings → Security → Devices & sessions* as `davboard (<this
+   computer>)`, where you can revoke it at any time.
+2. **Which task list to show.** Pick one; the menu (⋯) switches it later.
+
+That is all. The access is kept in the system's keyring (KWallet, GNOME
+Keyring, the macOS Keychain, the Windows Credential Manager) — never in a
+file — so the next start goes straight to the board. *Sign out* in the menu
+forgets it on this computer and revokes it on the Nextcloud.
+
+For a CalDAV server that is no Nextcloud, choose *Another CalDAV server* and
+enter its address, your user name and an app password you made for davboard.
+
+The board is in English or German, following your browser; the menu switches
+it, and light and dark with it.
+
+The board talks to the server when it loads and when you change something.
+It opens at once on the picture of your last visit and fetches the current
+list behind it. Press `r` to see what another device changed. If a task
+changed elsewhere since the board loaded it, your change is refused, the
+board reloads and says so — nothing is overwritten.
+
+## From the shell, and for agents
+
+The same command works on the list without the board, and answers in JSON:
+
+```bash
+davboard cards --column ANGEBOT
+davboard add "Müller Weide" --column ANFRAGE --due 2027-02-03
+davboard move <uid> --column TERMIN
+davboard complete <uid>
+```
+
+`davboard --help` lists every command: `status`, `lists`, `use`, `cards`,
+`columns`, `add`, `edit`, `move`, `complete`, `reopen`, `delete`, `login`,
+`logout`. Each talks CalDAV itself, with the access from the keyring — no
+running board, no browser and no mail client is needed, and the password is
+never printed. A failure is JSON on standard error with an exit code per kind
+(`davboard --help`, at the end). For AI agents the repository ships a skill,
+[skills/davboard/SKILL.md](skills/davboard/SKILL.md).
+
+## Try it without an account
 
 ```bash
 just setup    # venv, web dependencies, the frontend, git hooks
 just demo     # the board on a throwaway CalDAV server with sample tasks
 ```
 
-`just demo` needs no account and no login: it starts a CalDAV server on a
-loopback port, fills it with a tree-care business's week, and opens the board
-on it. Nothing it shows is kept.
-
-## Point it at your task list
-
-Once per account:
-
-1. **Make an app password** in the Nextcloud (Settings → Security → Devices &
-   sessions), named `davboard`, and save it in Bitwarden as an entry of its
-   own: **Nextcloud app password – davboard**. Its note says where it is
-   revoked — that same Nextcloud page.
-2. **Copy `.env.example` to `.env`** and fill in `DAVBOARD_URL`
-   (`https://<host>/remote.php/dav`) and `DAVBOARD_USER`. `.env` never holds
-   the password; the gate refuses one there.
-3. **`just login`** asks for the app password at the terminal and keeps it in
-   RAM for twelve hours (`just login 168` for a week, `just logout` to forget
-   it now). Nothing is written to disk.
-4. **`just lists`** prints the account's task lists. Put the path of the one
-   the board is to show into `.env` as `DAVBOARD_LIST`.
-5. **Set `DAVBOARD_SETTINGS_DIR`** in `.env` to a folder under `~/data/`, so
-   both laptops share the columns. The board writes one file there,
-   `davboard.json`.
-
-From then on `just run` starts the board and opens it in the browser; after a
-reboot or once the login has run out, `just login` comes first. The command
-`davboard` does the same from any directory once `linux_aurora_dx` has put it
-on the PATH.
-
-The board talks to the server only when it loads and when you change
-something. Press `r` to see what another device changed. If a task changed
-elsewhere since the board loaded it, your change is refused, the board reloads
-and says so — nothing is overwritten.
+`just demo` needs no sign-in: it starts a CalDAV server on a loopback port,
+fills it with a tree-care business's week, and opens the board on it.
+Nothing it shows is kept.
 
 ## How a task finds its column
 
@@ -97,10 +116,16 @@ taken away.
 | `F2` | rename the column |
 | `?` | this list, in the board |
 
+The menu (⋯) holds the rest: language, switching the list, signing out.
+
 ## Structure
 
-- `crates/davboard/` — the app: CalDAV, the stage rules, the local web server
+- `crates/davboard/` — the app: CalDAV and the stage rules (the core), the
+  local web server and the command line around it
 - `web/` — the board's page, built into the binary
+- `skills/davboard/` — the skill that tells an AI agent how to use the command
+- `scripts/launch.sh`, `packaging/` — what the `davboard` command and the
+  desktop launcher start, and the application icon
 - `src/davboard/` — the throwaway CalDAV server behind `just demo` and the tests
 - `tests/` — the Python tiers; the Rust tests are beside their code
 - `local.just` — the app's recipes
