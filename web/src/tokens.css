@@ -48,6 +48,9 @@
   --field: light-dark(#ffffff, rgb(0 0 0 / 0.26));
   --chip: light-dark(rgb(0 70 110 / 0.09), rgb(255 255 255 / 0.1));
   --chip-text: light-dark(#35485a, #c3d0da);
+  /* A menu floats over cards and must hide them: glass inside glass does not
+     blur what lies behind the outer pane, so a menu is solid. */
+  --menu: light-dark(#ffffff, #212c37);
   --veil: light-dark(rgb(12 30 46 / 0.3), rgb(0 0 0 / 0.52));
   /* A list without a colour of its own shows the accent. */
   --dot: var(--accent);

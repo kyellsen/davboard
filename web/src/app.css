@@ -306,11 +306,12 @@ input[type='checkbox'] {
   gap: 0.1rem;
   min-width: 16rem;
   padding: 0.4rem;
+  border: 1px solid var(--card-line);
   border-radius: var(--radius-card);
-  background: var(--glass-strong);
-  box-shadow:
-    inset 0 1px 0 var(--glass-edge),
-    var(--shadow-dialog);
+  background: var(--menu);
+  box-shadow: var(--shadow-dialog);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   animation: pop var(--smooth) var(--ease);
   transform-origin: top right;
 }
