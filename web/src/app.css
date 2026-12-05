@@ -51,6 +51,7 @@ body {
 }
 
 .main {
+  position: relative;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
@@ -400,6 +401,49 @@ input[type='checkbox'] {
   overflow: auto hidden;
   padding: var(--edge);
   scroll-padding-inline: var(--edge);
+}
+
+/* The board's empty ground can be grabbed and pulled sideways. */
+.board.panning {
+  cursor: grabbing;
+  user-select: none;
+}
+
+/* More columns that way: a step further on a click. */
+button.more {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  border-color: var(--card-line);
+  background: var(--menu);
+  color: var(--text);
+  box-shadow: var(--shadow-lift);
+  translate: 0 -50%;
+  animation: pop var(--smooth) var(--ease);
+}
+
+button.more:hover:not(:disabled) {
+  background: var(--menu);
+  color: var(--accent);
+}
+
+button.more.left {
+  left: var(--edge);
+}
+
+button.more.left .icon {
+  rotate: 180deg;
+}
+
+button.more.right {
+  right: var(--edge);
+}
+
+/* A finger swipes; it needs no arrows. */
+@media (pointer: coarse), (max-width: 759px) {
+  button.more {
+    display: none;
+  }
 }
 
 /* Showing the last picture while the list is fetched: look, do not touch. */

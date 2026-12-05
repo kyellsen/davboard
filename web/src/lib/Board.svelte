@@ -36,6 +36,7 @@
     type Sorts,
   } from './lanes';
   import type { Messages } from './messages';
+  import { edgeStep, wheelPan } from './pan';
   import * as prefs from './prefs';
   import Sidebar from './Sidebar.svelte';
   import * as snapshot from './snapshot';
@@ -92,6 +93,13 @@
   let heading = $state<string | null>(null);
   /** The lane and card the keyboard acts on. */
   let cursor = $state<{ lane: number; href: string | null }>({ lane: 0, href: null });
+
+  /** The scroller the lanes stand in, and whether more of them lie to either side. */
+  let boardEl = $state<HTMLElement>();
+  let more = $state({ left: false, right: false });
+  /** Where the pointer is, for scrolling under a held card. */
+  let pointerX = 0;
+  let edgeScrolling = false;
 
   let filterInput: HTMLInputElement;
   let columnInput = $state<HTMLInputElement>();
@@ -379,7 +387,7 @@
 
   function cardsConsider(index: number, event: CustomEvent<DndEvent<Item>>) {
     const { info, items } = event.detail;
-    if (info.trigger === TRIGGERS.DRAG_STARTED) dragging = true;
+    if (info.trigger === TRIGGERS.DRAG_STARTED) lifted(info);
     setLaneCards(index, items);
     if (keyboardDrop(info)) commitMove(info.id);
   }
@@ -391,6 +399,95 @@
     dragging = false;
     if (trigger === TRIGGERS.DROPPED_OUTSIDE_OF_ANY) dropOnLane(index, id);
     commitMove(id);
+  }
+
+  // ── A board wider than the window ──────────────────────────────────────
+
+  /** A card or a column is in the hand: the board scrolls when it nears an edge. */
+  function lifted(info: DndEvent['info']) {
+    dragging = true;
+    if (info.source !== SOURCES.POINTER || edgeScrolling) return;
+    edgeScrolling = true;
+    const step = () => {
+      if (!dragging || !boardEl) return void (edgeScrolling = false);
+      const { left, right } = boardEl.getBoundingClientRect();
+      boardEl.scrollLeft += edgeStep(pointerX, left, right);
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  function track(event: MouseEvent | TouchEvent) {
+    const point = 'touches' in event ? event.touches[0] : event;
+    if (point) pointerX = point.clientX;
+  }
+
+  /** Whether lanes lie beyond the window's left or right edge. */
+  function measure() {
+    if (!boardEl) return;
+    const { scrollLeft, clientWidth, scrollWidth } = boardEl;
+    const left = scrollLeft > 4;
+    const right = scrollLeft + clientWidth < scrollWidth - 4;
+    if (left !== more.left || right !== more.right) more = { left, right };
+  }
+
+  $effect(() => {
+    void lanes;
+    void sidebar;
+    void tick().then(measure);
+  });
+
+  /** One lane further to the left or right. */
+  function step(direction: number) {
+    if (!boardEl) return;
+    const lane = boardEl.querySelector<HTMLElement>('.lane');
+    const gap = parseFloat(getComputedStyle(boardEl).columnGap) || 0;
+    boardEl.scrollBy({
+      left: direction * ((lane?.offsetWidth ?? 300) + gap),
+      behavior: FLIP ? 'smooth' : 'auto',
+    });
+  }
+
+  /** The wheel moves the board sideways where it has nothing to scroll up or down. */
+  function wheel(event: WheelEvent) {
+    if (!boardEl || boardEl.scrollWidth <= boardEl.clientWidth) return;
+    const stack = (event.target as HTMLElement).closest<HTMLElement>('.cards');
+    const pan = wheelPan({
+      deltaX: event.deltaX,
+      deltaY: event.deltaY,
+      deltaMode: event.deltaMode,
+      modified: event.shiftKey || event.ctrlKey || event.metaKey,
+      overScrollingStack: stack !== null && stack.scrollHeight > stack.clientHeight,
+    });
+    if (!pan) return;
+    event.preventDefault();
+    boardEl.scrollLeft += pan;
+  }
+
+  /** The listener is added by hand: a wheel handler that prevents must not be passive. */
+  function pannable(node: HTMLElement) {
+    node.addEventListener('wheel', wheel, { passive: false });
+    return { destroy: () => node.removeEventListener('wheel', wheel) };
+  }
+
+  /** The empty ground of the board, grabbed with the mouse, pulls it sideways. */
+  function grab(event: MouseEvent) {
+    const target = event.target as HTMLElement;
+    if (!boardEl || event.button !== 0 || target.closest('.lane')) return;
+    const board = boardEl;
+    const from = { x: event.clientX, left: board.scrollLeft };
+    const pull = (move: MouseEvent) => {
+      board.scrollLeft = from.left - (move.clientX - from.x);
+    };
+    const release = () => {
+      board.classList.remove('panning');
+      window.removeEventListener('mousemove', pull);
+      window.removeEventListener('mouseup', release);
+    };
+    board.classList.add('panning');
+    window.addEventListener('mousemove', pull);
+    window.addEventListener('mouseup', release);
+    event.preventDefault();
   }
 
   function letGo(event: MouseEvent | TouchEvent) {
@@ -601,7 +698,7 @@
 
   function columnsConsider(event: CustomEvent<DndEvent<Lane>>) {
     const { info, items } = event.detail;
-    if (info.trigger === TRIGGERS.DRAG_STARTED) dragging = true;
+    if (info.trigger === TRIGGERS.DRAG_STARTED) lifted(info);
     lanes = [lanes[0]!, ...items];
     if (keyboardDrop(info)) saveColumnOrder();
   }
@@ -776,6 +873,9 @@
       toggleDone();
     } else if (key === 'b') {
       toggleSidebar();
+    } else if (key === 'Home' || key === 'End') {
+      const lane = key === 'Home' ? 0 : lanes.length - 1;
+      cursor = { lane, href: lanes[lane] ? (rows(lanes[lane])[0]?.href ?? null) : null };
     } else if (key === 's') {
       cycleSort();
     } else if (looking) {
@@ -823,6 +923,7 @@
     ['keysMove', 'kMove'],
     ['keysNudge', 'kNudge'],
     ['keysLift', 'kLift'],
+    ['keysEnds', 'kEnds'],
     ['Alt + ← →', 'kColumn'],
     ['n', 'kNew'],
     ['Enter', 'kType'],
@@ -847,6 +948,9 @@
   onclick={clickAway}
   onmouseupcapture={letGo}
   ontouchendcapture={letGo}
+  onmousemove={track}
+  ontouchmove={track}
+  onresize={measure}
 />
 
 {#snippet entry(icon: IconName, text: string, key = '')}
@@ -1097,8 +1201,17 @@
       </div>
     </header>
 
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <main class="board" class:syncing={!synced} aria-busy={pending > 0} onfocusin={focusin}>
+    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->
+    <main
+      class="board"
+      class:syncing={!synced}
+      aria-busy={pending > 0}
+      bind:this={boardEl}
+      use:pannable
+      onfocusin={focusin}
+      onscroll={measure}
+      onmousedown={grab}
+    >
       {#if view === null}
         <p class="empty">{pending > 0 || !synced ? t('loadingList') : t('loadFailed')}</p>
       {:else}
@@ -1165,6 +1278,28 @@
         </section>
       {/if}
     </main>
+    {#if more.left}
+      <button
+        class="icon-button more left"
+        tabindex="-1"
+        title={t('scrollLeft')}
+        aria-label={t('scrollLeft')}
+        onclick={() => step(-1)}
+      >
+        <Icon name="chevron" />
+      </button>
+    {/if}
+    {#if more.right}
+      <button
+        class="icon-button more right"
+        tabindex="-1"
+        title={t('scrollRight')}
+        aria-label={t('scrollRight')}
+        onclick={() => step(1)}
+      >
+        <Icon name="chevron" />
+      </button>
+    {/if}
   </div>
 </div>
 

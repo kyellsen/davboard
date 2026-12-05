@@ -49,6 +49,10 @@ it, and light and dark with it.
   at the foot of their column.
 - **The sidebar** (the button left of the list's name) shows every task
   list of the account, in the colours the Nextcloud gives them.
+- **More columns than the window is wide:** the mouse wheel moves the board
+  sideways wherever nothing under it scrolls up and down, the empty ground
+  of the board can be grabbed and pulled, an arrow at either edge steps one
+  column on, and a card held near an edge scrolls the board under it.
 - **On a phone-sized window** the columns are swiped one at a time and the
   sidebar slides over the board. The page can be added to a home screen —
   but it is served by davboard on this computer and reaches no further
@@ -122,6 +126,7 @@ taken away.
 | Key | Does |
 |---|---|
 | `←` `→` `↑` `↓` or `h` `j` `k` `l` | move between cards and columns |
+| `Home`, `End` | to the first or the last column |
 | `Shift` + arrows | move the card up, down, or into the next column |
 | `Space`, `↑` `↓`, `Space` | lift the card, move it within its column, drop it (`Esc` cancels) |
 | `Alt` + `←` `→` | move the column |

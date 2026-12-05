@@ -36,7 +36,9 @@ until someone runs them on the real account:
   survives — which is what rule 1 is for.
 - **Thunderbird:** the same two questions.
 - **A drag with a real mouse**, and the look on a real screen. The board was
-  driven by keyboard and by scripted pointer events.
+  driven by keyboard and by scripted pointer events. That includes the feel
+  of a wide board: how fast it scrolls under a card held near an edge, and
+  the wheel of a real mouse or a trackpad.
 - **Touch:** a drag with a finger, and the swipe between columns. The phone
   layout was looked at in an emulated 375-pixel window only.
 - **The list colours of a Nextcloud.** Read from `calendar-color`; seen on
