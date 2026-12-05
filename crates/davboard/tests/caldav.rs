@@ -1,0 +1,569 @@
+//! The board against a real CalDAV server: Radicale, started for each test by
+//! the repository's own harness (`python -m davboard serve`, from the venv
+//! `just setup` builds) on a loopback port over a temporary directory.
+//!
+//! What these prove that the unit tests cannot: that a write reaches the
+//! server with `If-Match`, that a change made elsewhere is refused, and that
+//! an item which went through the server and back differs from what the
+//! server held only in the properties the board owns.
+
+use std::{
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, Command, Stdio},
+};
+
+use davboard::{
+    board::{Board, BoardError, Card, NewCard, View},
+    dav::{Dav, DavError},
+    ical::Item,
+    settings,
+    task::Changes,
+};
+
+/// A Radicale with one empty task list; it stops when this is dropped.
+struct Server {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    url: String,
+    list: String,
+    settings: PathBuf,
+}
+
+impl Server {
+    fn start() -> Server {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let python = root.join(".venv/bin/python");
+        assert!(python.exists(), "no .venv — run `just setup` first");
+        let mut child = Command::new(python)
+            .args(["-m", "davboard", "serve"])
+            .current_dir(&root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the test server starts");
+        let mut ready = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+        let mut words = ready.split_whitespace();
+        assert_eq!(
+            words.next(),
+            Some("READY"),
+            "the test server said: {ready:?}"
+        );
+        let url = words.next().unwrap().to_owned();
+        let list = words.next().unwrap().to_owned();
+        let settings = std::env::temp_dir().join(format!("davboard-test-{}", uuid::Uuid::new_v4()));
+        Server {
+            stdin: child.stdin.take(),
+            child,
+            url,
+            list,
+            settings,
+        }
+    }
+
+    fn dav(&self) -> Dav {
+        Dav::new(&self.url.parse().unwrap(), "demo", "demo", &self.list).unwrap()
+    }
+
+    /// A board over this server with the given columns.
+    fn board(&self, columns: &[&str]) -> Board {
+        let columns = settings::Settings {
+            columns: columns.iter().map(|c| (*c).to_owned()).collect(),
+        };
+        settings::save(&self.settings.join(settings::FILE), &columns).unwrap();
+        Board::new(self.dav(), &self.settings)
+    }
+
+    /// Stores a calendar object as another client would.
+    async fn put(&self, uid: &str, body: &str) -> String {
+        let data = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//other client//EN\r\nBEGIN:VTODO\r\n\
+             UID:{uid}\r\nDTSTAMP:20261201T080000Z\r\n{}\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
+            body.trim().replace('\n', "\r\n")
+        );
+        self.dav().create(uid, &data).await.unwrap().href
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        // The harness stops Radicale and removes its directory when its
+        // standard input closes.
+        drop(self.stdin.take());
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.settings);
+    }
+}
+
+fn card<'a>(view: &'a View, title: &str) -> &'a Card {
+    view.cards
+        .iter()
+        .find(|card| card.task.title == title)
+        .unwrap_or_else(|| panic!("no card titled {title:?}"))
+}
+
+fn titles(view: &View, column: Option<&str>) -> Vec<String> {
+    view.cards
+        .iter()
+        .filter(|card| card.column.as_deref() == column)
+        .map(|card| card.task.title.clone())
+        .collect()
+}
+
+fn names(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_owned()).collect()
+}
+
+/// The unfolded lines of an item that the board does not own, sorted: a
+/// server may reorder and refold what it stores, but not rewrite it.
+fn foreign_lines(data: &str) -> Vec<String> {
+    const OWNED: [&str; 10] = [
+        "SUMMARY",
+        "DESCRIPTION",
+        "DUE",
+        "STATUS",
+        "COMPLETED",
+        "PERCENT-COMPLETE",
+        "CATEGORIES",
+        "X-APPLE-SORT-ORDER",
+        "LAST-MODIFIED",
+        "DTSTAMP",
+    ];
+    let mut lines: Vec<String> = Item::parse(data)
+        .unwrap()
+        .logical_lines()
+        .into_iter()
+        .filter(|line| !OWNED.contains(&line.split([';', ':']).next().unwrap()))
+        .collect();
+    lines.sort();
+    lines
+}
+
+const RICH: &str = "
+CREATED:20261201T081500Z
+SUMMARY:ANFRAGE Müller Weide
+DESCRIPTION:Zufahrt über den Hof\\, Schlüssel bei Nachbarin
+DUE;VALUE=DATE:20261210
+DTSTART;VALUE=DATE:20261201
+CATEGORIES:Privat
+PRIORITY:5
+SEQUENCE:3
+RELATED-TO;RELTYPE=PARENT:1234-ABCD
+URL;VALUE=URI:tel:+49-170-0000000
+GEO:54.32;10.12
+RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO
+X-NEXTCLOUD-FOO;X-PARAM=abc:some value with \\, and \"quotes\"
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Reminder
+TRIGGER;VALUE=DATE-TIME:20261210T080000Z
+X-APPLE-STRUCTURED-LOCATION;VALUE=URI;X-APPLE-RADIUS=100;X-TITLE=Hof:geo:54.32,10.12
+END:VALARM";
+
+#[tokio::test]
+async fn every_line_the_board_does_not_own_survives_its_writes() {
+    let server = Server::start();
+    let href = server.put("rich", RICH).await;
+    let before = server.dav().fetch(&href).await.unwrap();
+    let mut board = server.board(&["ANFRAGE", "ANGEBOT"]);
+
+    // Loading mirrors the keyword into the tags; then every kind of edit.
+    let view = board.load().await.unwrap();
+    let loaded = card(&view, "ANFRAGE Müller Weide");
+    assert_eq!(loaded.task.tags, ["ANFRAGE", "Privat"]);
+    let view = board
+        .move_card(&href, &loaded.etag, Some("ANGEBOT"), None)
+        .await
+        .unwrap();
+    let moved = card(&view, "ANGEBOT Müller Weide");
+    let changes = Changes {
+        title: Some("ANGEBOT Müller Weide und Linde".into()),
+        note: Some("Neue Notiz, mit Komma; und Semikolon\nzweite Zeile".into()),
+        due: Some("2026-12-24T07:30Z".into()),
+        tags: Some(names(&["ANGEBOT", "Privat", "Eilt"])),
+        completed: Some(true),
+        sort: Some(7),
+    };
+    let view = board.edit(&href, &moved.etag, &changes).await.unwrap();
+    let edited = card(&view, "ANGEBOT Müller Weide und Linde");
+    assert!(edited.task.completed);
+    assert_eq!(edited.task.due.as_deref(), Some("2026-12-24T07:30:00Z"));
+    assert_eq!(
+        edited.task.note,
+        "Neue Notiz, mit Komma; und Semikolon\nzweite Zeile"
+    );
+
+    let after = server.dav().fetch(&href).await.unwrap();
+    assert_ne!(after.etag, before.etag);
+    assert_eq!(foreign_lines(&after.data), foreign_lines(&before.data));
+    // The start date was no copy of the due date, so it stayed.
+    assert!(after.data.contains("DTSTART;VALUE=DATE:20261201"));
+}
+
+#[tokio::test]
+async fn a_task_changed_elsewhere_is_refused_and_a_reload_shows_it() {
+    let server = Server::start();
+    let href = server.put("one", "SUMMARY:Seil prüfen").await;
+    let mut board = server.board(&[]);
+    let view = board.load().await.unwrap();
+    let seen = card(&view, "Seil prüfen").clone();
+
+    // Another client edits the task after the board has loaded it.
+    let other = server.dav();
+    let theirs = other.fetch(&href).await.unwrap();
+    let changed = theirs
+        .data
+        .replace("SUMMARY:Seil prüfen", "SUMMARY:Seil ersetzen");
+    other.update(&href, &theirs.etag, &changed).await.unwrap();
+
+    let mine = Changes {
+        title: Some("Seil prüfen und dokumentieren".into()),
+        ..Changes::default()
+    };
+    let refused = board.edit(&href, &seen.etag, &mine).await;
+    assert!(matches!(refused, Err(BoardError::Conflict)), "{refused:?}");
+    let refused = board.delete(&href, &seen.etag).await;
+    assert!(matches!(refused, Err(BoardError::Conflict)), "{refused:?}");
+    // Nothing of the refused edit reached the server.
+    assert!(
+        other
+            .fetch(&href)
+            .await
+            .unwrap()
+            .data
+            .contains("SUMMARY:Seil ersetzen")
+    );
+
+    // After a reload the edit goes through on the current version.
+    let view = board.load().await.unwrap();
+    let current = card(&view, "Seil ersetzen").clone();
+    let view = board.edit(&href, &current.etag, &mine).await.unwrap();
+    card(&view, "Seil prüfen und dokumentieren");
+
+    // A stale ETag from the page is refused before anything is sent.
+    let stale = board.edit(&href, &seen.etag, &mine).await;
+    assert!(matches!(stale, Err(BoardError::Conflict)), "{stale:?}");
+    // And so is a write straight to the server with the old ETag.
+    let direct = other.update(&href, &theirs.etag, &changed).await;
+    assert!(matches!(direct, Err(DavError::Conflict)), "{direct:?}");
+}
+
+#[tokio::test]
+async fn the_stage_rules_place_cards_and_loading_writes_only_what_rule_1_demands() {
+    let server = Server::start();
+    let keyword = server
+        .put("a", "SUMMARY:ANGEBOT Müller\nCATEGORIES:ANFRAGE,Privat")
+        .await;
+    let tagged = server
+        .put("b", "SUMMARY:Hansen Fichte\nCATEGORIES:Privat,anfrage")
+        .await;
+    let plain = server
+        .put("c", "SUMMARY:Säge warten\nCATEGORIES:Werkstatt")
+        .await;
+    let unknown = server.put("d", "SUMMARY:RECHNUNG Schmidt").await;
+    let done = server
+        .put(
+            "e",
+            "SUMMARY:TERMIN Clausen\nSTATUS:COMPLETED\nCOMPLETED:20261201T080000Z",
+        )
+        .await;
+    let etag = |href: &str| {
+        let href = href.to_owned();
+        let dav = server.dav();
+        async move { dav.fetch(&href).await.unwrap().etag }
+    };
+    let untouched = [etag(&tagged).await, etag(&plain).await, etag(&done).await];
+
+    let mut board = server.board(&["ANFRAGE", "ANGEBOT"]);
+    let view = board.load().await.unwrap();
+
+    // Rule 1: the title wins over the tag, and the tags follow.
+    let card_a = card(&view, "ANGEBOT Müller");
+    assert_eq!(card_a.column.as_deref(), Some("ANGEBOT"));
+    assert_eq!(card_a.task.tags, ["ANGEBOT", "Privat"]);
+    assert!(
+        server
+            .dav()
+            .fetch(&keyword)
+            .await
+            .unwrap()
+            .data
+            .contains("CATEGORIES:ANGEBOT,Privat")
+    );
+    // Rule 1 without a column: tagged, in the catch-all, offered as a column.
+    let card_d = card(&view, "RECHNUNG Schmidt");
+    assert_eq!(card_d.column, None);
+    assert_eq!(card_d.task.tags, ["RECHNUNG"]);
+    assert!(
+        server
+            .dav()
+            .fetch(&unknown)
+            .await
+            .unwrap()
+            .data
+            .contains("CATEGORIES:RECHNUNG")
+    );
+    // Rule 2: a tag that is a column decides; rule 3: the catch-all.
+    assert_eq!(
+        card(&view, "Hansen Fichte").column.as_deref(),
+        Some("ANFRAGE")
+    );
+    assert_eq!(card(&view, "Säge warten").column, None);
+    assert_eq!(view.suggestions, ["Privat", "RECHNUNG", "Werkstatt"]);
+    // Tasks that needed nothing, and the completed one, were not written.
+    assert_eq!(
+        [etag(&tagged).await, etag(&plain).await, etag(&done).await],
+        untouched
+    );
+
+    // A second load finds nothing left to write.
+    let again = board.load().await.unwrap();
+    assert_eq!(again, view);
+}
+
+#[tokio::test]
+async fn a_move_sets_the_tag_and_replaces_only_a_keyword_that_was_there() {
+    let server = Server::start();
+    server
+        .put("a", "SUMMARY:ANFRAGE Müller\nCATEGORIES:ANFRAGE")
+        .await;
+    server
+        .put("b", "SUMMARY:Hansen Fichte\nCATEGORIES:ANFRAGE,Privat")
+        .await;
+    let mut board = server.board(&["ANFRAGE", "Termin", "In Arbeit"]);
+    let view = board.load().await.unwrap();
+
+    let with_keyword = card(&view, "ANFRAGE Müller").clone();
+    let view = board
+        .move_card(&with_keyword.href, &with_keyword.etag, Some("Termin"), None)
+        .await
+        .unwrap();
+    let moved = card(&view, "TERMIN Müller").clone();
+    assert_eq!(moved.column.as_deref(), Some("Termin"));
+    assert_eq!(moved.task.tags, ["Termin"]);
+
+    let without = card(&view, "Hansen Fichte").clone();
+    let view = board
+        .move_card(&without.href, &without.etag, Some("In Arbeit"), None)
+        .await
+        .unwrap();
+    let moved_plain = card(&view, "Hansen Fichte").clone();
+    assert_eq!(moved_plain.column.as_deref(), Some("In Arbeit"));
+    assert_eq!(moved_plain.task.tags, ["In Arbeit", "Privat"]);
+
+    // The catch-all and a column of two words have no keyword to offer.
+    for target in [None, Some("In Arbeit")] {
+        let refused = board
+            .move_card(&moved.href, &moved.etag, target, None)
+            .await;
+        assert!(
+            matches!(refused, Err(BoardError::Invalid(_))),
+            "{refused:?}"
+        );
+    }
+    // A card without a keyword goes to the catch-all by losing its column tag.
+    let view = board
+        .move_card(&moved_plain.href, &moved_plain.etag, None, None)
+        .await
+        .unwrap();
+    let freed = card(&view, "Hansen Fichte");
+    assert_eq!(freed.column, None);
+    assert_eq!(freed.task.tags, ["Privat"]);
+}
+
+#[tokio::test]
+async fn cards_keep_their_manual_order_through_moves_and_a_renumbering() {
+    let server = Server::start();
+    for (uid, title, sort) in [("a", "A", 10), ("b", "B", 11), ("c", "C", 12)] {
+        server
+            .put(
+                uid,
+                &format!("SUMMARY:{title}\nCATEGORIES:X\nX-APPLE-SORT-ORDER:{sort}"),
+            )
+            .await;
+    }
+    let mut board = server.board(&["X", "Y"]);
+    let view = board.load().await.unwrap();
+    assert_eq!(titles(&view, Some("X")), ["A", "B", "C"]);
+
+    // C between A and B: no whole number is free, the column is renumbered.
+    let (b, c) = (card(&view, "B").clone(), card(&view, "C").clone());
+    let view = board
+        .move_card(&c.href, &c.etag, Some("X"), Some(&b.href))
+        .await
+        .unwrap();
+    assert_eq!(titles(&view, Some("X")), ["A", "C", "B"]);
+    let sorts: Vec<i64> = ["A", "C", "B"]
+        .iter()
+        .map(|t| card(&view, t).task.sort)
+        .collect();
+    assert_eq!(sorts, [10, 1034, 2058]);
+
+    // A to the end, then a new card: both land last, in that order.
+    let a = card(&view, "A").clone();
+    let view = board
+        .move_card(&a.href, &a.etag, Some("X"), None)
+        .await
+        .unwrap();
+    assert_eq!(titles(&view, Some("X")), ["C", "B", "A"]);
+    let new = NewCard {
+        title: "D".into(),
+        column: Some("X".into()),
+        ..NewCard::default()
+    };
+    let view = board.create(new).await.unwrap();
+    assert_eq!(titles(&view, Some("X")), ["C", "B", "A", "D"]);
+
+    // The order is the server's: a fresh board reads the same.
+    let fresh = server.board(&["X", "Y"]).load().await.unwrap();
+    assert_eq!(titles(&fresh, Some("X")), ["C", "B", "A", "D"]);
+
+    // Into an empty column the card keeps its number.
+    let d = card(&view, "D").clone();
+    let view = board
+        .move_card(&d.href, &d.etag, Some("Y"), None)
+        .await
+        .unwrap();
+    assert_eq!(card(&view, "D").task.sort, d.task.sort);
+    assert_eq!(titles(&view, Some("Y")), ["D"]);
+}
+
+#[tokio::test]
+async fn a_card_is_created_completed_and_deleted_on_the_server() {
+    let server = Server::start();
+    let mut board = server.board(&["ANFRAGE"]);
+    board.load().await.unwrap();
+
+    let new = NewCard {
+        title: "Petersen Kirschbaum".into(),
+        note: "ruft zurück".into(),
+        due: "2026-12-10".into(),
+        tags: names(&["Privat"]),
+        column: Some("ANFRAGE".into()),
+    };
+    let view = board.create(new).await.unwrap();
+    let created = card(&view, "Petersen Kirschbaum").clone();
+    assert_eq!(created.column.as_deref(), Some("ANFRAGE"));
+    assert_eq!(created.task.tags, ["ANFRAGE", "Privat"]);
+    assert_eq!(created.task.due.as_deref(), Some("2026-12-10"));
+    assert!(
+        created.task.sort > 800_000_000,
+        "sorts where other clients put a new task"
+    );
+
+    // A keyword in the title overrules the column the card was created in.
+    let keyworded = NewCard {
+        title: "TERMIN Hansen".into(),
+        column: Some("ANFRAGE".into()),
+        ..NewCard::default()
+    };
+    let view = board.create(keyworded).await.unwrap();
+    let termin = card(&view, "TERMIN Hansen");
+    assert_eq!(
+        (termin.column.as_deref(), termin.task.tags.as_slice()),
+        (None, &names(&["TERMIN"])[..])
+    );
+
+    let done = Changes {
+        completed: Some(true),
+        ..Changes::default()
+    };
+    let view = board
+        .edit(&created.href, &created.etag, &done)
+        .await
+        .unwrap();
+    let completed = card(&view, "Petersen Kirschbaum").clone();
+    assert!(completed.task.completed);
+    let stored = server.dav().fetch(&created.href).await.unwrap().data;
+    assert!(stored.contains("STATUS:COMPLETED") && stored.contains("PERCENT-COMPLETE:100"));
+
+    let view = board
+        .delete(&completed.href, &completed.etag)
+        .await
+        .unwrap();
+    assert_eq!(titles(&view, Some("ANFRAGE")), Vec::<String>::new());
+    let gone = server.dav().fetch(&created.href).await;
+    assert!(matches!(gone, Err(DavError::Conflict)), "{gone:?}");
+}
+
+#[tokio::test]
+async fn columns_are_created_reordered_renamed_and_removed() {
+    let server = Server::start();
+    server
+        .put("a", "SUMMARY:ANGEBOT Müller\nCATEGORIES:ANGEBOT")
+        .await;
+    server
+        .put("b", "SUMMARY:Hansen Fichte\nCATEGORIES:angebot,Privat")
+        .await;
+    server.put("c", "SUMMARY:TERMIN Petersen").await;
+    let mut board = server.board(&[]);
+    let view = board.load().await.unwrap();
+    assert_eq!(view.columns, Vec::<String>::new());
+    assert_eq!(view.suggestions, ["ANGEBOT", "Privat", "TERMIN"]);
+
+    // Creating a column from a suggestion, in the column's own spelling.
+    let view = board
+        .set_columns(&names(&["Termin", "ANGEBOT"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        titles(&view, Some("ANGEBOT")),
+        ["ANGEBOT Müller", "Hansen Fichte"]
+    );
+    assert_eq!(card(&view, "TERMIN Petersen").task.tags, ["Termin"]);
+    assert_eq!(view.suggestions, ["Privat"]);
+    let refused = board.set_columns(&names(&["Termin", "termin"])).await;
+    assert!(
+        matches!(refused, Err(BoardError::Invalid(_))),
+        "{refused:?}"
+    );
+
+    // Renaming moves the tag on every task and the keyword where there was one.
+    let view = board.rename_column("ANGEBOT", "OFFERTE").await.unwrap();
+    assert_eq!(view.columns, ["Termin", "OFFERTE"]);
+    assert_eq!(
+        titles(&view, Some("OFFERTE")),
+        ["OFFERTE Müller", "Hansen Fichte"]
+    );
+    assert_eq!(
+        card(&view, "Hansen Fichte").task.tags,
+        ["OFFERTE", "Privat"]
+    );
+    // A name of two words cannot replace a keyword that titles carry.
+    let refused = board.rename_column("OFFERTE", "In Arbeit").await;
+    assert!(
+        matches!(refused, Err(BoardError::Invalid(_))),
+        "{refused:?}"
+    );
+
+    // The settings file is the only state: another board reads the same columns.
+    let other = server.board_reusing_settings().load().await.unwrap();
+    assert_eq!(other.columns, ["Termin", "OFFERTE"]);
+
+    // Removing a column leaves the tasks alone; the tag is a suggestion again.
+    let view = board.set_columns(&names(&["Termin"])).await.unwrap();
+    assert_eq!(card(&view, "Hansen Fichte").column, None);
+    assert_eq!(view.suggestions, ["OFFERTE", "Privat"]);
+}
+
+#[tokio::test]
+async fn the_task_lists_of_the_account_are_found_from_the_server_url() {
+    let server = Server::start();
+    let lists = server.dav().task_lists().await.unwrap();
+    assert_eq!(lists.len(), 1, "{lists:?}");
+    assert_eq!(
+        (lists[0].href.as_str(), lists[0].name.as_str()),
+        (server.list.as_str(), "Tasks")
+    );
+}
+
+impl Server {
+    /// A second board over the settings file the first one wrote.
+    fn board_reusing_settings(&self) -> Board {
+        Board::new(self.dav(), &self.settings)
+    }
+}

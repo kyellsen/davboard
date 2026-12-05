@@ -1,0 +1,26 @@
+[package]
+name = "davboard"
+version = "0.1.0"
+edition = "2024"
+description = "A local kanban board that is a view and editor on one CalDAV task list"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["json", "tokio", "http1"] }
+http = "1"
+hyper-rustls = { version = "0.27.10", default-features = false, features = ["http1", "ring", "native-tokio", "tls12"] }
+hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"] }
+jiff = "1.1.0"
+libdav = "0.11"
+mime_guess = "2.0.5"
+open = "5.4.5"
+rust-embed = "8.14.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+tower-http = { version = "0.7.1", features = ["auth"] }
+uuid = { version = "1.29.3", features = ["v4"] }

@@ -1,0 +1,13 @@
+# The Rust toolchain every build of this repository uses: rustup on a
+# workstation, the CI runner, the gate's "Rust Format" and "Rust Clippy"
+# stages. A concrete release, not the floating `stable` channel: rustfmt and
+# clippy change from one release to the next, and a new lint on unchanged code
+# is no reason a commit caused. The template owns this file -- a newer
+# toolchain reaches the project with the next template update; a project that
+# must move first edits it here and expects the next update to set it back.
+# Only rustup reads this file -- Homebrew's `rust` formula does not; the gate
+# notes when the active release differs from the pin.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

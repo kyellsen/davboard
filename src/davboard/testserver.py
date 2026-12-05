@@ -1,0 +1,120 @@
+"""Radicale on a loopback port, with one task list, gone when the block ends.
+
+Called by: ``python -m davboard`` (``__main__.py``) and the Python tests.
+
+Radicale runs in a thread of this process, not as a child: whoever started
+this process and kills it takes the server with it, so a test run that dies
+leaves nothing listening.
+"""
+
+import socket
+import tempfile
+import threading
+import time
+import urllib.request
+from base64 import b64encode
+from collections.abc import Generator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+from radicale import config as radicale_config
+from radicale import server as radicale_server
+
+USER = "demo"
+PASSWORD = "demo"  # Radicale runs with auth type "none"; any password passes
+LIST_PATH = f"/{USER}/tasks/"
+
+MKCALENDAR = """<?xml version="1.0" encoding="utf-8"?>
+<C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <D:set><D:prop>
+    <D:displayname>Tasks</D:displayname>
+    <C:supported-calendar-component-set><C:comp name="VTODO"/></C:supported-calendar-component-set>
+  </D:prop></D:set>
+</C:mkcalendar>"""
+
+
+@dataclass(frozen=True)
+class Server:
+    """Where the running server is and what it stores under."""
+
+    url: str
+    folder: Path
+
+    def environment(self) -> dict[str, str]:
+        """The board's configuration for this server, as environment variables."""
+        return {
+            "DAVBOARD_URL": self.url,
+            "DAVBOARD_USER": USER,
+            "DAVBOARD_PASS": PASSWORD,
+            "DAVBOARD_LIST": LIST_PATH,
+            "DAVBOARD_SETTINGS_DIR": str(self.folder / "settings"),
+        }
+
+    def request(self, method: str, path: str, body: str = "", **headers: str) -> bytes:
+        """Send one request as the demo user and return the response body."""
+        credentials = b64encode(f"{USER}:{PASSWORD}".encode()).decode()
+        request = urllib.request.Request(
+            self.url.rstrip("/") + path,
+            data=body.encode() or None,
+            method=method,
+            headers={"Authorization": f"Basic {credentials}", **headers},
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return bytes(response.read())
+
+    def put(self, name: str, calendar: str) -> None:
+        """Store one calendar object in the task list."""
+        self.request("PUT", f"{LIST_PATH}{name}", calendar, **{"Content-Type": "text/calendar"})
+
+
+def free_port() -> int:
+    """A port nothing listens on right now."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+@contextmanager
+def running(port: int = 0) -> Generator[Server]:
+    """Run Radicale with an empty task list at ``LIST_PATH`` for the block."""
+    port = port or free_port()
+    with tempfile.TemporaryDirectory(prefix="davboard-radicale-") as folder:
+        configuration = radicale_config.load()
+        configuration.update(
+            {
+                "server": {"hosts": f"127.0.0.1:{port}"},
+                "storage": {"filesystem_folder": folder},
+                "auth": {"type": "none"},
+                "logging": {"level": "error"},
+            },
+            "davboard test server",
+            privileged=True,
+        )
+        stop_reader, stop_writer = socket.socketpair()
+        thread = threading.Thread(
+            target=radicale_server.serve, args=(configuration, stop_reader), daemon=True
+        )
+        thread.start()
+        server = Server(url=f"http://127.0.0.1:{port}/", folder=Path(folder))
+        try:
+            wait_until_listening(port)
+            server.request("MKCALENDAR", LIST_PATH, MKCALENDAR, **{"Content-Type": "text/xml"})
+            yield server
+        finally:
+            stop_writer.close()
+            thread.join(timeout=5)
+            stop_reader.close()
+
+
+def wait_until_listening(port: int, seconds: float = 10.0) -> None:
+    """Return once the port accepts a connection; raise when it never does."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                return
+        except OSError:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"Radicale did not listen on 127.0.0.1:{port}") from None
+            time.sleep(0.05)

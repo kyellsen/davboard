@@ -1,0 +1,20 @@
+# The Rust workspace. The app is the one crate under crates/; the Python
+# package under src/ is the throwaway CalDAV server the tests and the demo run
+# against, and web/ is the frontend the binary embeds.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+module_name_repetitions = "allow"
+# CalDAV, iCalendar and VTODO are names in prose, not code items to backtick.
+doc_markdown = "allow"
+# `column`/`columns`, `item`/`items` are the plain names for one and many.
+similar_names = "allow"
+
+[profile.release]
+strip = true
+lto = "thin"

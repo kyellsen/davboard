@@ -1,0 +1,86 @@
+// The board's JSON API (crates/davboard/src/server.rs). Every write answers
+// with the whole board, so the page never patches its own copy.
+
+export type Card = {
+  href: string;
+  etag: string;
+  uid: string;
+  title: string;
+  note: string;
+  /** `YYYY-MM-DD`, `…THH:MM:SSZ`, or `…THH:MM:SS` without a zone. */
+  due: string | null;
+  completed: boolean;
+  tags: string[];
+  sort: number;
+  /** The column the stage rules put the card in; null is the catch-all. */
+  column: string | null;
+  keyword: string | null;
+};
+
+export type View = {
+  list: string;
+  columns: string[];
+  suggestions: string[];
+  cards: Card[];
+};
+
+export type Changes = {
+  title?: string;
+  note?: string;
+  due?: string;
+  tags?: string[];
+  completed?: boolean;
+};
+
+export type NewCard = {
+  title: string;
+  note: string;
+  due: string;
+  tags: string[];
+  column: string | null;
+};
+
+/** `conflict`: changed elsewhere, reload. `invalid`: a rule says no. */
+export class ApiError extends Error {
+  constructor(
+    readonly kind: 'conflict' | 'invalid' | 'server' | 'forbidden' | 'network',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+// The server writes the token of this start into the page (index.html).
+const token = document.querySelector<HTMLMetaElement>('meta[name="davboard-token"]')?.content ?? '';
+
+async function call(method: string, path: string, body?: unknown): Promise<View> {
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method,
+      headers: { 'x-davboard-token': token, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError('network', 'The board is not running any more — start it again.');
+  }
+  const answer = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiError(answer?.error ?? 'server', answer?.message ?? `HTTP ${response.status}`);
+  }
+  return answer as View;
+}
+
+type Ref = Pick<Card, 'href' | 'etag'>;
+const ref = ({ href, etag }: Ref) => ({ href, etag });
+
+export const api = {
+  load: () => call('GET', '/board'),
+  create: (card: NewCard) => call('POST', '/tasks', card),
+  edit: (card: Ref, changes: Changes) => call('PATCH', '/tasks', { ...ref(card), changes }),
+  move: (card: Ref, column: string | null, before: string | null) =>
+    call('POST', '/tasks/move', { ...ref(card), column, before }),
+  remove: (card: Ref) => call('DELETE', '/tasks', ref(card)),
+  setColumns: (columns: string[]) => call('PUT', '/columns', { columns }),
+  renameColumn: (from: string, to: string) => call('POST', '/columns/rename', { from, to }),
+};

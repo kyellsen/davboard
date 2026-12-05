@@ -1,0 +1,16 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: v8.8.3
+_src_path: /home/kyellsen/code/_templates/copier_repo
+description: A local kanban board that is a view and editor on one CalDAV task list
+git_hooks: full
+include_external_data: true
+include_github_actions: true
+include_rust: true
+include_typst: false
+include_vision_roadmap: true
+include_web: true
+license: none
+project_kind: app
+project_name: davboard
+python_version: '3.15'
+workspace_location_external: false

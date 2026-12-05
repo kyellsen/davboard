@@ -1,0 +1,425 @@
+//! A task as the board shows it, and the changes the board may make to one.
+//!
+//! The properties written here are the only ones the tool owns: `SUMMARY`,
+//! `DESCRIPTION`, `DUE`, `STATUS` with `COMPLETED` and `PERCENT-COMPLETE`,
+//! `CATEGORIES`, `X-APPLE-SORT-ORDER`, and the bookkeeping stamps
+//! `LAST-MODIFIED` and `DTSTAMP` that every writer owes. `DTSTART` follows
+//! `DUE` only where it was its copy, which is how Apple Reminders writes it.
+
+use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
+use serde::{Deserialize, Serialize};
+
+use crate::ical::{self, Item};
+
+/// The manual order of a task among its siblings. Apple Reminders introduced
+/// it, Nextcloud Tasks and Tasks.org read and write it, smaller comes first.
+pub const SORT_ORDER: &str = "X-APPLE-SORT-ORDER";
+
+/// What the board shows of a task.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Task {
+    pub uid: String,
+    pub title: String,
+    pub note: String,
+    /// `YYYY-MM-DD` for a day, `…THH:MM:SSZ` for an instant, `…THH:MM:SS`
+    /// for a wall-clock time without a zone the machine knows.
+    pub due: Option<String>,
+    pub completed: bool,
+    pub tags: Vec<String>,
+    pub sort: i64,
+}
+
+/// A change to a task; a field left out stays as it is.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Changes {
+    pub title: Option<String>,
+    /// The empty string removes the note.
+    pub note: Option<String>,
+    /// `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM[:SS]Z`, or the empty string for none.
+    pub due: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub completed: Option<bool>,
+    pub sort: Option<i64>,
+}
+
+/// A change the board refuses, with the sentence the user reads.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("{0}")]
+pub struct Invalid(pub String);
+
+/// The current instant as an iCalendar UTC date-time.
+#[must_use]
+pub fn now() -> String {
+    Timestamp::now().strftime("%Y%m%dT%H%M%SZ").to_string()
+}
+
+impl Task {
+    /// Reads the board's view of an item.
+    #[must_use]
+    pub fn read(item: &Item) -> Task {
+        let text = |name: &str| {
+            item.first(name)
+                .map_or_default(|(_, value)| ical::unescape(&value))
+        };
+        let tags = item
+            .all("CATEGORIES")
+            .iter()
+            .flat_map(|line| ical::split_list(line.split_once(':').map_or("", |(_, v)| v)))
+            .fold(Vec::new(), |mut tags: Vec<String>, tag| {
+                if !tags.contains(&tag) {
+                    tags.push(tag);
+                }
+                tags
+            });
+        let status = item.first("STATUS").map(|(_, value)| value);
+        Task {
+            uid: text("UID"),
+            title: text("SUMMARY"),
+            note: text("DESCRIPTION"),
+            due: item
+                .first("DUE")
+                .and_then(|(params, value)| read_due(&params, &value)),
+            completed: status.as_deref() == Some("COMPLETED") || item.first("COMPLETED").is_some(),
+            tags,
+            sort: sort_order(item),
+        }
+    }
+}
+
+/// The stored manual order, or Nextcloud's default for an item without one:
+/// the seconds from 2001-01-01 to its creation.
+fn sort_order(item: &Item) -> i64 {
+    if let Some(order) = item
+        .first(SORT_ORDER)
+        .and_then(|(_, value)| value.trim().parse().ok())
+    {
+        return order;
+    }
+    item.first("CREATED")
+        .and_then(|(_, value)| default_sort(&value))
+        .unwrap_or(0)
+}
+
+/// Seconds between 2001-01-01T00:00:00Z and an iCalendar UTC date-time.
+#[must_use]
+pub fn default_sort(stamp: &str) -> Option<i64> {
+    const APPLE_EPOCH: i64 = 978_307_200;
+    let stamp = stamp.trim_end_matches('Z');
+    let created = DateTime::strptime("%Y%m%dT%H%M%S", stamp).ok()?;
+    let seconds = TimeZone::UTC.to_timestamp(created).ok()?.as_second();
+    Some(seconds - APPLE_EPOCH)
+}
+
+fn read_due(params: &str, value: &str) -> Option<String> {
+    let digits = |from: usize, to: usize| value.get(from..to).filter(|s| is_digits(s));
+    let day = format!("{}-{}-{}", digits(0, 4)?, digits(4, 6)?, digits(6, 8)?);
+    if value.len() == 8 {
+        return Some(day);
+    }
+    let time = format!("{}:{}:{}", digits(9, 11)?, digits(11, 13)?, digits(13, 15)?);
+    if value.ends_with('Z') {
+        return Some(format!("{day}T{time}Z"));
+    }
+    let zone = params
+        .split(';')
+        .find_map(|param| param.strip_prefix("TZID="))
+        .and_then(|tzid| TimeZone::get(tzid.trim_matches('"')).ok());
+    let instant = zone.and_then(|zone| {
+        let local = DateTime::strptime("%Y%m%dT%H%M%S", value).ok()?;
+        zone.to_timestamp(local).ok()
+    });
+    Some(match instant {
+        Some(instant) => instant.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        None => format!("{day}T{time}"),
+    })
+}
+
+fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Turns the API's due value into `(params, value)` of a `DUE` line.
+fn write_due(due: &str) -> Result<(&'static str, String), Invalid> {
+    let invalid = || Invalid(format!("not a due date: {due}"));
+    let bytes = due.as_bytes();
+    let shaped = |pattern: &str| {
+        bytes.len() == pattern.len()
+            && bytes.iter().zip(pattern.bytes()).all(|(b, p)| match p {
+                b'9' => b.is_ascii_digit(),
+                other => *b == other,
+            })
+    };
+    let day = || due[..10].replace('-', "");
+    if shaped("9999-99-99") {
+        return Ok(("VALUE=DATE", day()));
+    }
+    let seconds = if shaped("9999-99-99T99:99Z") {
+        "00"
+    } else if shaped("9999-99-99T99:99:99Z") {
+        &due[17..19]
+    } else {
+        return Err(invalid());
+    };
+    Ok((
+        "",
+        format!("{}T{}{}{seconds}Z", day(), &due[11..13], &due[14..16]),
+    ))
+}
+
+/// Applies `changes` to `item`; true when the item differs afterwards.
+pub fn apply(item: &mut Item, changes: &Changes, now: &str) -> Result<bool, Invalid> {
+    let before = item.logical_lines();
+    if let Some(title) = &changes.title {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(Invalid("a task needs a title".into()));
+        }
+        item.set("SUMMARY", "", &ical::escape(title));
+    }
+    if let Some(note) = &changes.note {
+        if note.trim().is_empty() {
+            item.remove("DESCRIPTION");
+        } else {
+            item.set("DESCRIPTION", "", &ical::escape(note.trim_end()));
+        }
+    }
+    if let Some(due) = &changes.due {
+        let old = item.first("DUE");
+        let start_mirrors_due = old.is_some() && item.first("DTSTART") == old;
+        if due.is_empty() {
+            item.remove("DUE");
+            if start_mirrors_due {
+                item.remove("DTSTART");
+            }
+        } else {
+            let (params, value) = write_due(due)?;
+            item.set("DUE", params, &value);
+            if start_mirrors_due {
+                item.set("DTSTART", params, &value);
+            }
+        }
+    }
+    if let Some(tags) = &changes.tags {
+        let tags: Vec<String> = tags
+            .iter()
+            .map(|tag| tag.trim())
+            .filter(|tag| !tag.is_empty())
+            .map(ical::escape)
+            .collect();
+        if tags.is_empty() {
+            item.remove("CATEGORIES");
+        } else {
+            item.set("CATEGORIES", "", &tags.join(","));
+        }
+    }
+    if let Some(completed) = changes.completed {
+        let was = Task::read(item).completed;
+        if completed && !was {
+            item.set("STATUS", "", "COMPLETED");
+            item.set("COMPLETED", "", now);
+            item.set("PERCENT-COMPLETE", "", "100");
+        } else if !completed && was {
+            item.set("STATUS", "", "NEEDS-ACTION");
+            item.remove("COMPLETED");
+            item.remove("PERCENT-COMPLETE");
+        }
+    }
+    if let Some(sort) = changes.sort {
+        item.set(SORT_ORDER, "", &sort.to_string());
+    }
+    let changed = item.logical_lines() != before;
+    if changed {
+        item.set("LAST-MODIFIED", "", now);
+        item.set("DTSTAMP", "", now);
+    }
+    Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: &str = "20261205T120000Z";
+
+    fn apple() -> Item {
+        Item::parse(include_str!("../tests/data/apple_reminder.ics")).unwrap()
+    }
+
+    fn todo(body: &str) -> Item {
+        Item::parse(&format!(
+            "BEGIN:VCALENDAR\nBEGIN:VTODO\n{body}\nEND:VTODO\nEND:VCALENDAR\n"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn reads_what_the_board_shows() {
+        let task = Task::read(&apple());
+        assert_eq!(task.uid, "5B8C0A52-7C1E-4C5A-9B0E-3F2A1D6E7F90");
+        assert_eq!(task.title, "ANGEBOT Müller Weide");
+        assert!(
+            task.note
+                .starts_with("Zufahrt über den Hof, Schlüssel bei Nachbarin; zwei")
+        );
+        assert!(task.note.contains('\n'));
+        assert_eq!(task.tags, ["ANGEBOT", "Privat"]);
+        assert_eq!(task.sort, 786_528_900);
+        assert!(!task.completed);
+        // 09:00 in Berlin in December is 08:00 UTC.
+        assert_eq!(task.due.as_deref(), Some("2026-12-10T08:00:00Z"));
+    }
+
+    #[test]
+    fn due_reads_a_day_an_instant_and_an_unknown_zone() {
+        let due = |line: &str| Task::read(&todo(line)).due;
+        assert_eq!(
+            due("DUE;VALUE=DATE:20261210").as_deref(),
+            Some("2026-12-10")
+        );
+        assert_eq!(
+            due("DUE:20261210T080000Z").as_deref(),
+            Some("2026-12-10T08:00:00Z")
+        );
+        assert_eq!(
+            due("DUE:20261210T090000").as_deref(),
+            Some("2026-12-10T09:00:00")
+        );
+        assert_eq!(
+            due("DUE;TZID=Customized Time Zone:20261210T090000").as_deref(),
+            Some("2026-12-10T09:00:00")
+        );
+        assert_eq!(due("DUE:garbage"), None);
+        assert_eq!(due("UID:1"), None);
+    }
+
+    #[test]
+    fn a_task_without_a_stored_order_sorts_by_its_creation_like_nextcloud() {
+        let task = Task::read(&todo("CREATED:20010101T000100Z"));
+        assert_eq!(task.sort, 60);
+        assert_eq!(Task::read(&todo("UID:1")).sort, 0);
+    }
+
+    #[test]
+    fn categories_on_several_lines_are_one_list() {
+        let task = Task::read(&todo("CATEGORIES:A,B\nCATEGORIES:B,C\\, D"));
+        assert_eq!(task.tags, ["A", "B", "C, D"]);
+    }
+
+    #[test]
+    fn a_change_stamps_the_item_and_no_change_does_not() {
+        let mut item = apple();
+        let same = Changes {
+            title: Some("ANGEBOT Müller Weide".into()),
+            tags: Some(vec!["ANGEBOT".into(), "Privat".into()]),
+            completed: Some(false),
+            ..Changes::default()
+        };
+        assert_eq!(apply(&mut item, &same, NOW), Ok(false));
+        assert_eq!(item, apple());
+
+        let other = Changes {
+            title: Some("TERMIN Müller Weide".into()),
+            ..Changes::default()
+        };
+        assert_eq!(apply(&mut item, &other, NOW), Ok(true));
+        assert_eq!(item.first("LAST-MODIFIED").unwrap().1, NOW);
+        assert_eq!(item.first("DTSTAMP").unwrap().1, NOW);
+        assert_eq!(item.first("SEQUENCE").unwrap().1, "3");
+    }
+
+    #[test]
+    fn completing_and_reopening_write_the_three_completion_properties() {
+        let mut item = apple();
+        let done = Changes {
+            completed: Some(true),
+            ..Changes::default()
+        };
+        apply(&mut item, &done, NOW).unwrap();
+        assert!(Task::read(&item).completed);
+        assert_eq!(item.first("STATUS").unwrap().1, "COMPLETED");
+        assert_eq!(item.first("COMPLETED").unwrap().1, NOW);
+        assert_eq!(item.first("PERCENT-COMPLETE").unwrap().1, "100");
+
+        let reopen = Changes {
+            completed: Some(false),
+            ..Changes::default()
+        };
+        apply(&mut item, &reopen, NOW).unwrap();
+        assert!(!Task::read(&item).completed);
+        assert_eq!(item.first("STATUS").unwrap().1, "NEEDS-ACTION");
+        assert_eq!(item.first("COMPLETED"), None);
+        assert_eq!(item.first("PERCENT-COMPLETE"), None);
+    }
+
+    #[test]
+    fn a_start_that_copied_the_due_date_follows_it_and_any_other_stays() {
+        // Apple Reminders writes DTSTART as a copy of DUE.
+        let mut item = apple();
+        let day = Changes {
+            due: Some("2026-12-24".into()),
+            ..Changes::default()
+        };
+        apply(&mut item, &day, NOW).unwrap();
+        assert_eq!(item.all("DUE"), ["DUE;VALUE=DATE:20261224"]);
+        assert_eq!(item.all("DTSTART"), ["DTSTART;VALUE=DATE:20261224"]);
+
+        let mut own_start = todo("DTSTART:20261201T080000Z\nDUE:20261210T080000Z");
+        let instant = Changes {
+            due: Some("2026-12-24T07:30Z".into()),
+            ..Changes::default()
+        };
+        apply(&mut own_start, &instant, NOW).unwrap();
+        assert_eq!(own_start.all("DUE"), ["DUE:20261224T073000Z"]);
+        assert_eq!(own_start.all("DTSTART"), ["DTSTART:20261201T080000Z"]);
+
+        let none = Changes {
+            due: Some(String::new()),
+            ..Changes::default()
+        };
+        apply(&mut item, &none, NOW).unwrap();
+        assert_eq!(item.first("DUE"), None);
+        assert_eq!(item.first("DTSTART"), None);
+    }
+
+    #[test]
+    fn refuses_an_empty_title_and_a_malformed_due_date() {
+        let mut item = apple();
+        let blank = Changes {
+            title: Some("  ".into()),
+            ..Changes::default()
+        };
+        assert!(apply(&mut item, &blank, NOW).is_err());
+        let bad = Changes {
+            due: Some("10.12.2026".into()),
+            ..Changes::default()
+        };
+        assert!(apply(&mut item, &bad, NOW).is_err());
+        assert_eq!(item, apple());
+    }
+
+    #[test]
+    fn tags_and_notes_are_escaped_and_emptied() {
+        let mut item = todo("UID:1\nCATEGORIES:A\nDESCRIPTION:x");
+        let changes = Changes {
+            note: Some("a, b; c\nd".into()),
+            tags: Some(vec!["Müller, Hans".into(), " ".into(), "B".into()]),
+            ..Changes::default()
+        };
+        apply(&mut item, &changes, NOW).unwrap();
+        assert_eq!(item.all("DESCRIPTION"), ["DESCRIPTION:a\\, b\\; c\\nd"]);
+        assert_eq!(item.all("CATEGORIES"), ["CATEGORIES:Müller\\, Hans,B"]);
+        let task = Task::read(&item);
+        assert_eq!(task.note, "a, b; c\nd");
+        assert_eq!(task.tags, ["Müller, Hans", "B"]);
+
+        let clear = Changes {
+            note: Some(String::new()),
+            tags: Some(vec![]),
+            ..Changes::default()
+        };
+        apply(&mut item, &clear, NOW).unwrap();
+        assert_eq!(item.first("DESCRIPTION"), None);
+        assert_eq!(item.first("CATEGORIES"), None);
+    }
+}
