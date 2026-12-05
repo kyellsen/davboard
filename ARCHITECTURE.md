@@ -8,19 +8,36 @@ holds the decisions behind it and the measurements they rest on.
 The board holds no task. Every load reads the list from the server, every
 change is one conditional write, and what the page shows afterwards is what
 the server answered. What davboard stores is who is signed in
-(`account.json`, §7) and `davboard.json`: the names of the columns, in order.
+(`account.json`, §7) and `davboard.json`: the names of the columns of each
+task list, in order, under the list's path. A file from before lists had
+columns of their own names them at the top; the first list that reads it
+takes them, and the file is rewritten (`Settings::adopt`).
 
 **Why:** the list is also edited on the phone and in Thunderbird. A second
 copy would need a sync, and a sync needs conflict rules; a view needs neither.
 
 **The page keeps a picture of the last load** in the browser's storage
-(`web/src/lib/snapshot.ts`) and shows it while the list is fetched, so a
-start on a slow connection is not a blank page. It is a picture, not a copy
-to work on: the page takes no input until the server has answered, nothing is
-ever written from it, and it is thrown away on sign-out and when the list is
-switched. It holds task titles in the browser profile, as the browser's own
-history does; no credential is near it. The browser also keeps the light or
-dark pick and the language, where they differ from the system's.
+(`web/src/lib/snapshot.ts`), one per list of the account, and shows it while
+the list is fetched, so a start on a slow connection — or a switch to another
+list — is not a blank page. It is a picture, not a copy to work on: the page
+takes no input until the server has answered, nothing is ever written from
+it, and all of them are thrown away on sign-out. It holds task titles in the
+browser profile, as the browser's own history does; no credential is near it.
+
+**A change shows before the server has answered** (`run` in
+`web/src/lib/Board.svelte`): the page lays what is on its way over the
+server's last answer — the new card, the new title, the card in its new
+place — and drops it when the answer arrives or the server refuses. Every
+answer is the whole board, so nothing the page laid over it can outlive a
+write.
+
+**How the board is looked at stays in the browser** (`web/src/lib/prefs.ts`,
+`theme.ts`, `i18n.svelte.ts`): how each column is sorted, whether the sidebar
+is open, light or dark, the language. **Why:** none of it is the list's
+state — the phone sorts as it likes — and a sort written to the server would
+be a second manual order to keep in step with §6. Sorting is therefore the
+page's (`lanes.ts`); the core's one promise about order is that completed
+tasks come after open ones.
 
 ## 2. A core, and thin shells around it
 
@@ -193,7 +210,9 @@ same code reports the keyring as unreachable instead of failing later.
 
 `DAVBOARD_URL`, `_USER`, `_PASS` and `_LIST` in the environment give an
 account whole and bypass both file and keyring: that is the demo and the
-tests, which run against a server without accounts. The gate refuses
+tests, which run against a server without accounts. The running board can
+switch such an account to another of its lists, for that run only; the
+command line, where a run is one command, refuses to. The gate refuses
 `DAVBOARD_PASS` in `.env` (`scripts/project_checks.py`).
 
 ## 8. The Python package is the test server

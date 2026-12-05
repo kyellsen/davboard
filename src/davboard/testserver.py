@@ -25,10 +25,15 @@ USER = "demo"
 PASSWORD = "demo"  # Radicale runs with auth type "none"; any password passes
 LIST_PATH = f"/{USER}/tasks/"
 
+LIST_NAME = "Tasks"
+LIST_COLOUR = "#0082c9"
+
 MKCALENDAR = """<?xml version="1.0" encoding="utf-8"?>
-<C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+<C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"
+              xmlns:I="http://apple.com/ns/ical/">
   <D:set><D:prop>
-    <D:displayname>Tasks</D:displayname>
+    <D:displayname>{name}</D:displayname>
+    <I:calendar-color>{colour}</I:calendar-color>
     <C:supported-calendar-component-set><C:comp name="VTODO"/></C:supported-calendar-component-set>
   </D:prop></D:set>
 </C:mkcalendar>"""
@@ -66,9 +71,14 @@ class Server:
         with urllib.request.urlopen(request, timeout=10) as response:
             return bytes(response.read())
 
-    def put(self, name: str, calendar: str) -> None:
-        """Store one calendar object in the task list."""
-        self.request("PUT", f"{LIST_PATH}{name}", calendar, **{"Content-Type": "text/calendar"})
+    def put(self, name: str, calendar: str, list_path: str = LIST_PATH) -> None:
+        """Store one calendar object in a task list."""
+        self.request("PUT", f"{list_path}{name}", calendar, **{"Content-Type": "text/calendar"})
+
+    def make_list(self, path: str, name: str, colour: str) -> None:
+        """Create one more task list beside the one at ``LIST_PATH``."""
+        body = MKCALENDAR.format(name=name, colour=colour)
+        self.request("MKCALENDAR", path, body, **{"Content-Type": "text/xml"})
 
 
 def free_port() -> int:
@@ -102,7 +112,7 @@ def running(port: int = 0) -> Generator[Server]:
         server = Server(url=f"http://127.0.0.1:{port}/", folder=Path(folder))
         try:
             wait_until_listening(port)
-            server.request("MKCALENDAR", LIST_PATH, MKCALENDAR, **{"Content-Type": "text/xml"})
+            server.make_list(LIST_PATH, LIST_NAME, LIST_COLOUR)
             yield server
         finally:
             stop_writer.close()

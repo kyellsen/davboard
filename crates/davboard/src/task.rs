@@ -27,6 +27,9 @@ pub struct Task {
     pub completed: bool,
     pub tags: Vec<String>,
     pub sort: i64,
+    /// When the task last changed, `YYYY-MM-DDTHH:MM:SSZ`; empty where the
+    /// item carries no stamp.
+    pub modified: String,
 }
 
 /// A change to a task; a field left out stays as it is.
@@ -83,8 +86,36 @@ impl Task {
             completed: status.as_deref() == Some("COMPLETED") || item.first("COMPLETED").is_some(),
             tags,
             sort: sort_order(item),
+            modified: ["LAST-MODIFIED", "DTSTAMP", "CREATED"]
+                .iter()
+                .find_map(|name| item.first(name))
+                .map_or_default(|(_, value)| extended(&value)),
         }
     }
+}
+
+/// A UTC stamp `YYYYMMDDTHHMMSSZ` in the extended form the API speaks; any
+/// other value as it is.
+fn extended(stamp: &str) -> String {
+    let b = stamp.as_bytes();
+    let shaped = b.len() == 16
+        && b[8] == b'T'
+        && b[15] == b'Z'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 8 || i == 15 || c.is_ascii_digit());
+    if !shaped {
+        return stamp.to_owned();
+    }
+    format!(
+        "{}-{}-{}T{}:{}:{}Z",
+        &stamp[..4],
+        &stamp[4..6],
+        &stamp[6..8],
+        &stamp[9..11],
+        &stamp[11..13],
+        &stamp[13..15]
+    )
 }
 
 /// The stored manual order, or Nextcloud's default for an item without one:

@@ -12,6 +12,8 @@ export type Card = {
   completed: boolean;
   tags: string[];
   sort: number;
+  /** When it last changed, `YYYY-MM-DDTHH:MM:SSZ`; empty where the task says nothing. */
+  modified: string;
   /** The column the stage rules put the card in; null is the catch-all. */
   column: string | null;
   keyword: string | null;
@@ -60,7 +62,8 @@ export type State = {
   left_behind?: string | null;
 };
 
-export type TaskList = { href: string; name: string };
+/** A task list of the account; `color` is `#rrggbb` where the server has one. */
+export type TaskList = { href: string; name: string; color: string | null };
 
 /**
  * `conflict`: changed elsewhere, reload. `invalid`: a rule says no.

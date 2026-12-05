@@ -84,7 +84,14 @@ def test_status_and_lists_describe_the_account(cli: Cli) -> None:
         testserver.LIST_PATH,
     )
     assert "password" not in json.dumps(status).lower()
-    assert cli.ok("lists") == [{"chosen": True, "href": testserver.LIST_PATH, "name": "Tasks"}]
+    assert cli.ok("lists") == [
+        {
+            "chosen": True,
+            "href": testserver.LIST_PATH,
+            "name": "Tasks",
+            "color": testserver.LIST_COLOUR,
+        }
+    ]
 
 
 def test_cards_are_listed_by_column(cli: Cli) -> None:

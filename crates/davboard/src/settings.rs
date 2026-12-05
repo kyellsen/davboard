@@ -1,18 +1,64 @@
-//! The one thing the board keeps itself: which tags are columns, in order.
+//! What the board keeps itself: which tags are columns, in order — per task
+//! list, because switching the list switches the board.
 
-use std::{fs, io, path::Path};
+use std::{collections::BTreeMap, fs, io, path::Path};
 
 use serde::{Deserialize, Serialize};
 
 use crate::stage;
 
-/// The settings file's name inside `DAVBOARD_SETTINGS_DIR`.
+/// The settings file's name inside the settings directory.
 pub const FILE: &str = "davboard.json";
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
+    /// Columns from a file written before each list had its own; the first
+    /// list that reads the file takes them (`adopt`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub columns: Vec<String>,
+    /// The columns of each list, by the list's path.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub lists: BTreeMap<String, ListSettings>,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ListSettings {
+    pub columns: Vec<String>,
+}
+
+/// A list's path as the key it is kept under: without the trailing slash.
+fn key(list: &str) -> &str {
+    list.trim_end_matches('/')
+}
+
+impl Settings {
+    /// The columns of `list`; a list nobody gave columns has none.
+    #[must_use]
+    pub fn columns_of(&self, list: &str) -> &[String] {
+        self.lists.get(key(list)).map_or(&[], |own| &own.columns)
+    }
+
+    /// Hands the columns of an older file to `list`. They were made for the
+    /// list that was shown then, and that is the one that reads the file
+    /// first. True when something moved and the file is to be written.
+    pub fn adopt(&mut self, list: &str) -> bool {
+        if self.columns.is_empty() {
+            return false;
+        }
+        let columns = std::mem::take(&mut self.columns);
+        self.lists
+            .entry(key(list).to_owned())
+            .or_insert(ListSettings { columns });
+        true
+    }
+
+    /// Gives `list` columns of its own.
+    pub fn set_columns(&mut self, list: &str, columns: Vec<String>) {
+        self.lists
+            .insert(key(list).to_owned(), ListSettings { columns });
+    }
 }
 
 /// Reads the settings; a file that does not exist yet is an empty board.
@@ -28,6 +74,9 @@ pub fn load(path: &Path) -> io::Result<Settings> {
             let settings: Settings =
                 serde_json::from_str(&text).map_err(|e| invalid(e.to_string()))?;
             clean_columns(&settings.columns).map_err(invalid)?;
+            for own in settings.lists.values() {
+                clean_columns(&own.columns).map_err(invalid)?;
+            }
             Ok(settings)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
@@ -86,6 +135,7 @@ mod tests {
         assert_eq!(load(&path).unwrap(), Settings::default());
         let settings = Settings {
             columns: vec!["ANFRAGE".into(), "Termin".into()],
+            ..Settings::default()
         };
         save(&path, &settings).unwrap();
         assert_eq!(load(&path).unwrap(), settings);
@@ -93,7 +143,40 @@ mod tests {
         // A file edited by hand into a column that cannot be one is refused whole.
         fs::write(&path, r#"{"columns": ["ANFRAGE", "In Arbeit"]}"#).unwrap();
         assert!(load(&path).unwrap_err().to_string().contains("In Arbeit"));
+        fs::write(&path, r#"{"lists": {"/a": {"columns": ["Zwei Worte"]}}}"#).unwrap();
+        assert!(load(&path).unwrap_err().to_string().contains("Zwei Worte"));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn each_list_has_its_own_columns() {
+        let names = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let mut settings = Settings::default();
+        settings.set_columns("/kim/work/", names(&["ANGEBOT", "ARBEIT"]));
+
+        // With or without the trailing slash, it is the same list.
+        assert_eq!(
+            settings.columns_of("/kim/work"),
+            names(&["ANGEBOT", "ARBEIT"])
+        );
+        assert_eq!(settings.columns_of("/kim/home/"), names(&[]));
+    }
+
+    #[test]
+    fn the_columns_of_an_older_file_go_to_the_first_list_that_reads_it() {
+        let names = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let mut settings: Settings = serde_json::from_str(r#"{"columns": ["TODO"]}"#).unwrap();
+
+        assert!(settings.adopt("/kim/work/"));
+
+        assert_eq!(settings.columns_of("/kim/work/"), names(&["TODO"]));
+        assert_eq!(settings.columns_of("/kim/home/"), names(&[]));
+        // Once handed over, there is nothing left to take.
+        assert!(!settings.adopt("/kim/home/"));
+        assert_eq!(
+            serde_json::to_string(&settings).unwrap(),
+            r#"{"lists":{"/kim/work":{"columns":["TODO"]}}}"#
+        );
     }
 
     #[test]

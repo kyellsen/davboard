@@ -2,10 +2,22 @@
   import type { Card } from './api';
   import { label } from './due';
   import { language, t } from './i18n.svelte';
+  import Icon from './Icon.svelte';
   import { labels } from './lanes';
 
-  type Props = { card: Card; ontoggle: () => void };
-  let { card, ontoggle }: Props = $props();
+  type Props = {
+    card: Card;
+    /** The title is being typed in place. */
+    typing: boolean;
+    ontoggle: () => void;
+    /** The typing ended with a title to keep. */
+    onsave: (title: string) => void;
+    /** The typing ended and nothing is kept. */
+    oncancel: () => void;
+    /** Open the dialog with everything else: note, due date, tags. */
+    ondetails: () => void;
+  };
+  let { card, typing, ontoggle, onsave, oncancel, ondetails }: Props = $props();
 
   const due = $derived(label(card.due, new Date(), language.current));
   const rest = $derived(
@@ -13,6 +25,41 @@
       ? card.title.slice(card.title.indexOf(card.keyword) + card.keyword.length)
       : card.title,
   );
+
+  /** Esc was pressed: the blur that follows keeps nothing. */
+  let dropped = false;
+
+  /** Takes the focus, puts the caret at the end and grows with the text. */
+  function field(node: HTMLTextAreaElement) {
+    const fit = () => {
+      node.style.height = 'auto';
+      node.style.height = `${node.scrollHeight}px`;
+    };
+    dropped = false;
+    fit();
+    node.focus();
+    node.setSelectionRange(node.value.length, node.value.length);
+    node.addEventListener('input', fit);
+    return { destroy: () => node.removeEventListener('input', fit) };
+  }
+
+  function keydown(event: KeyboardEvent & { currentTarget: HTMLTextAreaElement }) {
+    if (event.key === 'Enter') {
+      // A title is one line; Enter keeps it.
+      event.preventDefault();
+      event.currentTarget.blur();
+    } else if (event.key === 'Escape') {
+      dropped = true;
+      oncancel();
+    }
+  }
+
+  function blur(event: FocusEvent & { currentTarget: HTMLTextAreaElement }) {
+    if (dropped) return;
+    const title = event.currentTarget.value.replace(/\s+/g, ' ').trim();
+    if (title && title !== card.title) onsave(title);
+    else oncancel();
+  }
 </script>
 
 <button
@@ -25,40 +72,79 @@
     e.stopPropagation();
     ontoggle();
   }}
-></button>
+>
+  <Icon name="check" />
+</button>
 <div class="body" class:done={card.completed}>
-  <div class="title">
-    {#if card.keyword}<span class="keyword">{card.keyword}</span>{/if}{rest}
-  </div>
+  {#if typing}
+    <textarea
+      class="title-edit"
+      rows="1"
+      value={card.title}
+      aria-label={t('title')}
+      use:field
+      onkeydown={keydown}
+      onblur={blur}></textarea>
+  {:else}
+    <div class="title">
+      {#if card.keyword}<span class="keyword">{card.keyword}</span>{/if}{rest}
+    </div>
+  {/if}
   {#if card.note}
     <div class="note">{card.note.split('\n')[0]}</div>
   {/if}
   {#if due || labels(card).length}
     <div class="meta">
-      {#if due}<span class="due {card.completed ? 'later' : due.state}">{due.text}</span>{/if}
+      {#if due}
+        <span class="due {card.completed ? 'later' : due.state}">
+          <Icon name="calendar" />{due.text}
+        </span>
+      {/if}
       {#each labels(card) as tag (tag)}<span class="tag">{tag}</span>{/each}
     </div>
   {/if}
 </div>
+<button
+  class="details"
+  tabindex="-1"
+  title={t('detailsKey')}
+  aria-label={t('details')}
+  onclick={(e) => {
+    e.stopPropagation();
+    ondetails();
+  }}
+>
+  <Icon name="more" />
+</button>
 
 <style>
   .check {
+    display: grid;
     flex: none;
-    width: 1.05rem;
-    height: 1.05rem;
-    margin-top: 0.15rem;
+    place-items: center;
+    width: var(--check);
+    height: var(--check);
+    margin-top: 0.05rem;
     padding: 0;
-    border: 1.5px solid var(--muted);
+    border: 2px solid var(--check-line);
     border-radius: 50%;
     background: none;
-    cursor: pointer;
+    color: transparent;
+    --icon: calc(var(--check) * 0.62);
   }
-  .check:hover {
+  .check:hover:not(:disabled) {
     border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent);
   }
   .check.done {
     border-color: var(--accent);
     background: var(--accent);
+    color: var(--on-accent);
+  }
+  .check.done:hover:not(:disabled) {
+    background: var(--accent);
+    color: var(--on-accent);
   }
   .body {
     min-width: 0;
@@ -68,22 +154,36 @@
     color: var(--muted);
     text-decoration: line-through;
   }
-  .title {
+  .title,
+  .title-edit {
     overflow-wrap: anywhere;
-    line-height: 1.35;
+    line-height: 1.4;
+  }
+  .title {
+    cursor: text;
+  }
+  .title-edit {
+    display: block;
+    overflow: hidden;
+    margin: -0.2rem -0.35rem;
+    padding: 0.2rem 0.35rem;
+    width: calc(100% + 0.7rem);
+    border-radius: calc(var(--radius-control) - 3px);
+    background: var(--field);
+    resize: none;
   }
   .keyword {
-    margin-right: 0.15em;
-    color: var(--muted);
-    font-size: 0.72em;
-    font-weight: 600;
+    margin-right: 0.3em;
+    color: var(--accent);
+    font-size: 0.74em;
+    font-weight: 700;
     letter-spacing: 0.05em;
   }
   .note {
     overflow: hidden;
-    margin-top: 0.15rem;
+    margin-top: 0.2rem;
     color: var(--muted);
-    font-size: 0.85em;
+    font-size: 0.86em;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -91,21 +191,56 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.3rem;
-    margin-top: 0.4rem;
-    font-size: 0.78em;
+    margin-top: 0.5rem;
+    font-size: 0.8em;
+    cursor: pointer;
   }
   .due,
   .tag {
-    padding: 0.05rem 0.4rem;
-    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.12rem 0.5rem;
+    border-radius: var(--radius-pill);
     background: var(--chip);
-    color: var(--muted);
+    color: var(--chip-text);
+    --icon: 1em;
   }
   .due.today {
+    background: color-mix(in srgb, var(--today) 16%, transparent);
     color: var(--today);
   }
   .due.overdue {
     background: color-mix(in srgb, var(--danger) 14%, transparent);
     color: var(--danger);
+  }
+  .details {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: var(--control-small);
+    height: var(--control-small);
+    margin: -0.25rem -0.35rem 0 0;
+    padding: 0;
+    border-color: transparent;
+    border-radius: 50%;
+    background: none;
+    color: var(--muted);
+    opacity: 0;
+  }
+  .details:hover:not(:disabled) {
+    background: var(--chip);
+    color: var(--text);
+  }
+  :global(.card:hover) > .details,
+  :global(.card.current) > .details,
+  .details:focus-visible {
+    opacity: 1;
+  }
+  /* A finger cannot hover: the way to the details is always there. */
+  @media (pointer: coarse) {
+    .details {
+      opacity: 1;
+    }
   }
 </style>

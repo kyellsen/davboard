@@ -6,12 +6,11 @@
   import Setup from './lib/Setup.svelte';
 
   // The shell: asks the server where the session stands and shows the view
-  // for it — sign in, choose the list, or the board.
+  // for it — sign in, choose the first list, or the board. Switching between
+  // lists afterwards is the board's own business (its sidebar).
 
   let session = $state.raw<State | null>(null);
   let problem = $state('');
-  /** The list picker was asked for while a list is chosen. */
-  let switching = $state(false);
   /** Said once on the sign-in view, after a sign-out that left something behind. */
   let notice = $state('');
 
@@ -28,7 +27,6 @@
 
   function moved(next: State, said = '') {
     session = next;
-    switching = false;
     notice = said;
   }
 </script>
@@ -42,15 +40,8 @@
       </div>
     {/if}
   </main>
-{:else if session.stage === 'board' && !switching}
-  <Board {session} onswitch={() => (switching = true)} onsession={moved} onlost={refresh} />
+{:else if session.stage === 'board'}
+  <Board {session} onsession={moved} onlost={refresh} />
 {:else}
-  <Setup
-    {session}
-    {switching}
-    {notice}
-    onsession={moved}
-    onback={() => (switching = false)}
-    onrefresh={refresh}
-  />
+  <Setup {session} {notice} onsession={moved} onrefresh={refresh} />
 {/if}

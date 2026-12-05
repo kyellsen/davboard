@@ -73,6 +73,7 @@ impl Server {
     fn board(&self, columns: &[&str]) -> Board {
         let columns = settings::Settings {
             columns: columns.iter().map(|c| (*c).to_owned()).collect(),
+            ..settings::Settings::default()
         };
         settings::save(&self.settings.join(settings::FILE), &columns).unwrap();
         Board::new(self.dav(), &self.settings)

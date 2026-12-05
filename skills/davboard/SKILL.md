@@ -58,8 +58,14 @@ davboard columns                  # the columns in order, and tags that could be
 
 A card: `uid` (its id for every other command), `title`, `note`, `due`
 (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`, or null), `completed`, `tags`,
-`column` (null: no column), `keyword`, `etag`. Cards come in the order the
-board shows them.
+`column` (null: no column), `keyword`, `modified` (the last change, UTC),
+`etag`. Cards come in the list's manual order, completed ones after the open
+ones.
+
+`davboard lists` shows the account's task lists (`href`, `name`, `color`,
+`chosen`). Every list has its own columns; `davboard use <name>` switches
+which one the commands work on — and the board, at its next start. Do not
+switch it without being asked: it is Kyell's board too.
 
 ## Change
 

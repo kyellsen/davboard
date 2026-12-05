@@ -8,7 +8,7 @@ use libdav::{
         CalendarComponent, FindCalendarHomeSet, FindCalendars, GetCalendarResources,
         GetSupportedComponents,
     },
-    dav::{Delete, GetProperty, PutResource, WebDavClient, WebDavError},
+    dav::{Delete, PutResource, WebDavClient, WebDavError},
     names,
 };
 use tower_http::auth::AddAuthorization;
@@ -32,6 +32,8 @@ pub struct Resource {
 pub struct List {
     pub href: String,
     pub name: String,
+    /// The list's colour as the server keeps it (`#rrggbb`), if it has one.
+    pub color: Option<String>,
 }
 
 /// What went wrong talking to the server.
@@ -183,21 +185,43 @@ impl Dav {
                 if !components.contains(&CalendarComponent::VTodo) {
                     continue;
                 }
-                let name = self
-                    .client
-                    .request(GetProperty::new(&calendar.href, &names::DISPLAY_NAME))
-                    .await
-                    .map_err(failed("reading a calendar's name"))?
-                    .value
-                    .unwrap_or_default();
-                lists.push(List {
-                    href: calendar.href,
-                    name,
-                });
+                // Name, colour and order come with the listing.
+                let property = |wanted: &libdav::PropertyName| {
+                    calendar
+                        .properties
+                        .iter()
+                        .find(|(name, _)| *name == wanted)
+                        .and_then(|(_, value)| value.clone())
+                };
+                let order = property(&names::CALENDAR_ORDER)
+                    .and_then(|order| order.trim().parse::<i64>().ok())
+                    .unwrap_or(i64::MAX);
+                lists.push((
+                    order,
+                    List {
+                        name: property(&names::DISPLAY_NAME).unwrap_or_default(),
+                        color: property(&names::CALENDAR_COLOUR).and_then(|c| colour(&c)),
+                        href: calendar.href,
+                    },
+                ));
             }
         }
-        Ok(lists)
+        // The order the user gave the lists on the server, then by name.
+        lists.sort_by(|(a, x), (b, y)| {
+            a.cmp(b)
+                .then_with(|| x.name.to_lowercase().cmp(&y.name.to_lowercase()))
+        });
+        Ok(lists.into_iter().map(|(_, list)| list).collect())
     }
+}
+
+/// A calendar colour as `#rrggbb`: servers also send `#rrggbbaa`, and
+/// anything else is not passed on to the page.
+fn colour(value: &str) -> Option<String> {
+    let hex = value.trim().strip_prefix('#')?;
+    let rgb = hex.get(..6)?;
+    (matches!(hex.len(), 6 | 8) && hex.chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| format!("#{}", rgb.to_lowercase()))
 }
 
 fn resource(fetched: libdav::FetchedResource) -> Option<Resource> {

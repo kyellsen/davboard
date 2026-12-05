@@ -2,10 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- viewport-fit: the page lays itself around a phone's notch and home bar. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#e4eef6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0d141b" media="(prefers-color-scheme: dark)" />
     <!-- The server writes the token of this start here when it serves the page. -->
     <meta name="davboard-token" content="__DAVBOARD_TOKEN__" />
+    <!-- Added to a phone's home screen, the page opens without the browser's bars. -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="davboard" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>davboard</title>
   </head>

@@ -5,8 +5,8 @@
 The tasks stay where they are — in a task list on a CalDAV server, the same
 one the phone and Thunderbird show. davboard draws that list as columns and
 writes every change straight back to the server. It keeps no database of its
-own; what it stores is who is signed in, and which tags are columns, in which
-order.
+own; what it stores is who is signed in, and which tags are columns of which
+list, in which order.
 
 **Author:** Kyell Jensen
 
@@ -21,7 +21,8 @@ name. Your browser opens the board, and on the first start it asks two things:
    sees your password: the Nextcloud hands it an access of its own, listed
    under *Settings → Security → Devices & sessions* as `davboard (<this
    computer>)`, where you can revoke it at any time.
-2. **Which task list to show.** Pick one; the menu (⋯) switches it later.
+2. **Which task list to show first.** The sidebar lists them all afterwards,
+   one click apart; every list has its own columns.
 
 That is all. The access is kept in the system's keyring (KWallet, GNOME
 Keyring, the macOS Keychain, the Windows Credential Manager) — never in a
@@ -34,9 +35,29 @@ enter its address, your user name and an app password you made for davboard.
 The board is in English or German, following your browser; the menu switches
 it, and light and dark with it.
 
+## Working on the board
+
+- **Click a task and type** to change its title; `Enter` keeps it, `Esc`
+  leaves it as it was. Note, due date and tags are behind the task's ⋯ (or
+  a click on its date).
+- **The line at the bottom of every column stays open:** type a task, press
+  `Enter`, type the next one.
+- **Each column sorts its own way** — by hand, by due date, alphabetically,
+  or last changed first (the ⇅ in its header). Dragging arranges a column
+  that is sorted by hand; the choice is kept in this browser.
+- **Completed tasks stand below the open ones**, folded into "Completed (n)"
+  at the foot of their column.
+- **The sidebar** (the button left of the list's name) shows every task
+  list of the account, in the colours the Nextcloud gives them.
+- **On a phone-sized window** the columns are swiped one at a time and the
+  sidebar slides over the board. The page can be added to a home screen —
+  but it is served by davboard on this computer and reaches no further
+  (ROADMAP.md).
+
 The board talks to the server when it loads and when you change something.
 It opens at once on the picture of your last visit and fetches the current
-list behind it. Press `r` to see what another device changed. If a task
+list behind it; what you change shows at once and is taken back if the
+server refuses. Press `r` to see what another device changed. If a task
 changed elsewhere since the board loaded it, your change is refused, the
 board reloads and says so — nothing is overwritten.
 
@@ -104,19 +125,22 @@ taken away.
 | `Shift` + arrows | move the card up, down, or into the next column |
 | `Space`, `↑` `↓`, `Space` | lift the card, move it within its column, drop it (`Esc` cancels) |
 | `Alt` + `←` `→` | move the column |
-| `n` | new card in this column |
-| `Enter` or `e` | edit the card (`Ctrl`+`Enter` saves) |
+| `n` | new card in this column: type, `Enter`, type the next |
+| `Enter` | type in the card's title (`Esc` leaves it as it was) |
+| `e` | note, due date and tags of the card (`Ctrl`+`Enter` saves) |
 | `c` | complete or reopen the card |
 | `Delete` | delete the card, on the server |
 | `/` or `f` | filter (`Esc` clears) |
+| `s` | sort this column another way |
 | `d` | show or hide completed cards |
+| `b` | show or hide the lists |
 | `r` | reload from the server |
 | `t` | light or dark; without a pick the board follows the system |
 | `Shift` + `n` | new column |
 | `F2` | rename the column |
 | `?` | this list, in the board |
 
-The menu (⋯) holds the rest: language, switching the list, signing out.
+The menu (⋯) holds the rest: language, light and dark, signing out.
 
 ## Structure
 

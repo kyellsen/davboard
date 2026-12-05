@@ -15,51 +15,81 @@
     setup,
     type Card,
     type Changes,
-    type NewCard,
     type State,
+    type TaskList,
     type View,
   } from './api';
   import CardDialog from './CardDialog.svelte';
   import CardView from './CardView.svelte';
   import { explain, language, t } from './i18n.svelte';
+  import Icon, { type IconName } from './Icon.svelte';
   import { isColumnName } from './lang';
-  import { buildLanes, positions, type Item, type Lane } from './lanes';
-  import Logo from './Logo.svelte';
+  import {
+    buildLanes,
+    laneOf,
+    positions,
+    sortOf,
+    SORTS,
+    type Item,
+    type Lane,
+    type Sort,
+    type Sorts,
+  } from './lanes';
   import type { Messages } from './messages';
+  import * as prefs from './prefs';
+  import Sidebar from './Sidebar.svelte';
   import * as snapshot from './snapshot';
   import { applyTheme, toggleTheme } from './theme';
 
   type Props = {
     session: State;
-    /** Open the list picker. */
-    onswitch: () => void;
-    /** The session changed here: signed out. `said` is shown on the next view. */
+    /** The session changed here: another list, or signed out. `said` is shown on the next view. */
     onsession: (next: State, said?: string) => void;
     /** The server says nobody is signed in any more: ask it where things stand. */
     onlost: () => void;
   };
-  let { session, onswitch, onsession, onlost }: Props = $props();
+  let { session, onsession, onlost }: Props = $props();
 
-  // Space lifts and drops a card or a column; Enter stays free to open a card.
+  // Space lifts and drops a card or a column; Enter stays free to type in a card.
   setKeyboardDragTrigger('space');
 
   const FLIP = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 170;
+  /** Wide enough for the sidebar to stand beside the board instead of over it. */
+  const wide = matchMedia('(min-width: 760px)');
+  /** A card that is on its way to the server and has no address there yet. */
+  const GHOST = 'ghost:';
 
   let view = $state.raw<View | null>(null);
   /** False while the page shows the last picture and the list is still being fetched. */
   let synced = $state(false);
   let lanes = $state.raw<Lane[]>([]);
   let filter = $state('');
+  /** Whether the completed cards are shown, and the lanes that say the opposite. */
   let showDone = $state(false);
+  let flipped = $state.raw<string[]>([]);
+  /** How each lane of this list is sorted, where not by hand. */
+  let sorts = $state.raw<Sorts>({});
   /** Writes on their way to the server. */
   let pending = $state(0);
   let toast = $state<{ text: string; kind: 'info' | 'error' } | null>(null);
-  let editing = $state<{ card: Card | null; column: string | null } | null>(null);
+  /** The card whose details are open in the dialog. */
+  let details = $state.raw<Card | null>(null);
+  /** The card whose title is being typed in place. */
+  let typing = $state<string | null>(null);
   let help = $state(false);
   let menu = $state(false);
+  /** The lane whose sort menu is open. */
+  let sortMenu = $state<string | null>(null);
   let theme = $state(applyTheme());
   let renaming = $state<string | null>(null);
   let newColumn = $state('');
+  /** The account's task lists, for the sidebar. */
+  let lists = $state.raw<TaskList[] | null>(null);
+  let sidebar = $state(wide.matches && prefs.sidebarOpen(true));
+  /** A narrow window has no room for the hint that names a key. */
+  let roomy = $state(wide.matches);
+  /** The list that is being switched to, until the server has agreed. */
+  let heading = $state<string | null>(null);
   /** The lane and card the keyboard acts on. */
   let cursor = $state<{ lane: number; href: string | null }>({ lane: 0, href: null });
 
@@ -73,17 +103,36 @@
   let baseline = new Map<string, string>();
   /** One write after the other: the second waits for the first one's answer. */
   let queue: Promise<unknown> = Promise.resolve();
+  /** What the server last answered, and what the page shows on top of it until the next answer. */
+  let confirmed: View | null = null;
+  let patches: ((view: View) => View)[] = [];
+  let ghosts = 0;
 
-  const identity = () => ({ server: session.server, user: session.user, list: session.list });
+  const same = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
+  const account = () => ({ server: session.server, user: session.user });
+  const shownList = $derived(heading ?? session.list);
+  const currentList = $derived(lists?.find((l) => same(l.href, shownList)));
   const listName = $derived(
-    session.list_name || decodeURIComponent(session.list.replace(/\/$/, '').split('/').pop() ?? ''),
+    currentList?.name ||
+      (heading === null && session.list_name) ||
+      decodeURIComponent(shownList.replace(/\/$/, '').split('/').pop() ?? ''),
+  );
+  const who = $derived(
+    session.fixed
+      ? ''
+      : `${session.user} · ${session.server.replace(/^https?:\/\/([^/]+).*$/, '$1')}`,
   );
   const knownTags = $derived([...new Set(view?.cards.flatMap((c) => c.tags) ?? [])].sort());
   const hidden = $derived(
-    view ? view.cards.length - lanes.reduce((n, l) => n + l.cards.length, 0) : 0,
+    view ? view.cards.length - lanes.reduce((n, l) => n + l.cards.length + l.done.length, 0) : 0,
   );
 
-  /** Builds the lanes from the server's view; a drag in the page is overwritten. */
+  const doneShown = (lane: Lane) => showDone !== flipped.includes(lane.id);
+  /** The cards of a lane the keyboard can stand on, top to bottom. */
+  const rows = (lane: Lane) => (doneShown(lane) ? [...lane.cards, ...lane.done] : lane.cards);
+  const isGhost = (href: string) => href.startsWith(GHOST);
+
+  /** Builds the lanes from the board as shown; a drag in the page is overwritten. */
   function rebuild() {
     if (!view) return;
     if (dragging) {
@@ -93,7 +142,7 @@
     stale = false;
     // Built in a local first: reading `lanes` here would make the effect below
     // run again on every step of a drag and undo it.
-    const built = buildLanes(view, filter, showDone);
+    const built = buildLanes(view, filter, sorts, language.current);
     lanes = built;
     baseline = positions(built);
   }
@@ -104,12 +153,12 @@
   $effect(() => {
     const lane = lanes[Math.min(cursor.lane, lanes.length - 1)];
     if (!lane) return;
-    const on = lanes.findIndex((l) => l.cards.some((c) => c.href === cursor.href));
+    const on = lanes.findIndex((l) => rows(l).some((c) => c.href === cursor.href));
     if (on >= 0) {
       if (on !== cursor.lane) cursor = { lane: on, href: cursor.href };
     } else {
       // The card left the board (deleted, completed, filtered): the lane's first one.
-      const href = lane.cards[0]?.href ?? null;
+      const href = rows(lane)[0]?.href ?? null;
       const index = lanes.indexOf(lane);
       if (href !== cursor.href || index !== cursor.lane) cursor = { lane: index, href };
     }
@@ -120,14 +169,17 @@
   function focusCursor(force = false) {
     const active = document.activeElement;
     const free = !active || active === document.body || active.closest('.board') !== null;
-    if ((!free && !force) || editing || help || menu || dragging || renaming !== null) return;
-    if (!force && active?.closest('.lane-head button, input')) return;
+    const busy = details || help || menu || dragging || renaming !== null || typing !== null;
+    if ((!free && !force) || busy || sortMenu !== null) return;
+    if (!force && active?.closest('.lane-head button, input, textarea')) return;
     const target =
       cursor.href !== null
         ? document.querySelector<HTMLElement>(`[data-href="${CSS.escape(cursor.href)}"]`)
-        : document.querySelector<HTMLElement>(`[data-lane="${cursor.lane}"]`);
+        : document.querySelector<HTMLElement>(`.cards[data-lane="${cursor.lane}"]`);
     if (target && target !== active) target.focus();
   }
+
+  const refocus = () => void tick().then(() => focusCursor(true));
 
   function say(text: string, kind: 'info' | 'error' = 'info') {
     toast = { text, kind };
@@ -135,25 +187,42 @@
     toastTimer = setTimeout(() => (toast = null), kind === 'error' ? 9000 : 3200);
   }
 
+  /** Shows the server's last answer with the changes still on their way laid over it. */
+  function paint() {
+    if (confirmed) view = patches.reduce((shown, patch) => patch(shown), confirmed);
+  }
+
   /** Takes the server's answer as the board and keeps a picture of it for the next start. */
   function show(answer: View) {
-    view = answer;
+    confirmed = answer;
     synced = true;
-    snapshot.save(identity(), answer);
+    snapshot.save(account(), answer);
+    paint();
   }
 
   /**
    * Runs one API call after those already on their way; the board it answers
-   * with replaces the page's. What the page showed in the meantime — a card
-   * already in its new place — is taken back when the server refuses.
+   * with replaces the page's. `patch` is what the page shows in the meantime —
+   * the card already retitled, completed, in its new place — and it is taken
+   * back when the server refuses.
    */
-  function run(call: () => Promise<View>): Promise<boolean> {
+  function run(call: () => Promise<View>, patch?: (view: View) => View): Promise<boolean> {
     pending += 1;
+    if (patch) {
+      patches.push(patch);
+      paint();
+    }
+    const settle = () => {
+      if (patch) patches = patches.filter((p) => p !== patch);
+    };
     const done = queue.then(async () => {
       try {
-        show(await call());
+        const answer = await call();
+        settle();
+        show(answer);
         return true;
       } catch (error) {
+        settle();
         const kind = error instanceof ApiError ? error.kind : 'server';
         if (kind === 'setup' || kind === 'keyring') {
           onlost();
@@ -164,11 +233,12 @@
           try {
             show(await api.load());
           } catch {
-            rebuild();
+            paint();
           }
         } else {
-          rebuild();
+          paint();
         }
+        rebuild();
         return false;
       } finally {
         pending -= 1;
@@ -180,16 +250,84 @@
 
   const reload = () => run(api.load);
 
+  async function fetchLists() {
+    try {
+      lists = (await setup.lists()).lists;
+    } catch {
+      // The sidebar then shows the current list alone; the board says what is wrong.
+    }
+  }
+
+  /** The last picture of `list` at once, and its sorts; the list itself comes behind it. */
+  function open(list: string) {
+    confirmed = null;
+    patches = [];
+    synced = false;
+    view = snapshot.load(account(), list);
+    sorts = prefs.loadSorts(list);
+    flipped = [];
+    filter = '';
+    typing = null;
+    cursor = { lane: 0, href: null };
+  }
+
   onMount(() => {
-    // The last picture at once, the list behind it.
-    view = snapshot.load(identity());
+    open(session.list);
     void reload();
+    void fetchLists();
+    const follow = () => {
+      roomy = wide.matches;
+      if (!wide.matches) sidebar = false;
+    };
+    wide.addEventListener('change', follow);
+    return () => wide.removeEventListener('change', follow);
   });
+
+  /** Shows another of the account's lists: its last picture now, the list behind it. */
+  async function switchList(list: TaskList) {
+    if (!wide.matches) sidebar = false;
+    if (same(list.href, session.list)) return;
+    // What is on its way belongs to the list that is shown.
+    await queue;
+    open(list.href);
+    heading = list.href;
+    try {
+      onsession(await setup.choose(list.href));
+    } catch (error) {
+      say(explain(error), 'error');
+      open(session.list);
+    }
+    heading = null;
+    await reload();
+    refocus();
+  }
+
+  function toggleSidebar() {
+    sidebar = !sidebar;
+    if (wide.matches) prefs.keepSidebar(sidebar);
+  }
 
   // ── Cards ──────────────────────────────────────────────────────────────
 
   const cardAt = (href: string | null) => view?.cards.find((c) => c.href === href) ?? null;
   const current = () => cardAt(cursor.href);
+
+  /**
+   * The card as the server last answered it. A write looks it up when its
+   * turn comes: one before it in the queue may have given it a new version.
+   */
+  function latest(href: string): Card {
+    const card = confirmed?.cards.find((c) => c.href === href);
+    if (!card) throw new ApiError('conflict', 'the card is gone');
+    return card;
+  }
+
+  /** `view` with the card `href` changed by `change`. */
+  const withCard = (href: string, change: (card: Card) => Card) => (shown: View) => ({
+    ...shown,
+    cards: shown.cards.map((c) => (c.href === href ? change(c) : c)),
+  });
+  const lastPlace = (shown: View) => shown.cards.reduce((n, c) => Math.max(n, c.sort), 0) + 1;
 
   function setLaneCards(index: number, cards: Item[]) {
     lanes = lanes.map((lane, i) => (i === index ? { ...lane, cards } : lane));
@@ -199,20 +337,31 @@
   function commitMove(href: string) {
     const index = lanes.findIndex((l) => l.cards.some((c) => c.href === href));
     const lane = lanes[index];
-    if (!lane || !cardAt(href)) return rebuild();
+    if (!lane || !cardAt(href) || isGhost(href)) return rebuild();
     cursor = { lane: index, href };
-    if (positions(lanes).get(href) === baseline.get(href)) {
+    const was = baseline.get(href);
+    if (positions(lanes).get(href) === was) {
       if (stale) rebuild();
       return;
     }
-    const next = lane.cards[lane.cards.findIndex((c) => c.href === href) + 1];
-    // The card is looked up when its turn comes: a write before it in the
-    // queue may have given it a new version.
-    void run(() => {
-      const card = cardAt(href);
-      if (!card) throw new ApiError('conflict', 'the card is gone');
-      return api.move(card, lane.column, next?.href ?? null);
-    });
+    const sort = sortOf(sorts, lane.id);
+    if (sort !== 'manual' && laneOf(was) === lane.id) {
+      // A sorted lane has no place to drag a card to.
+      rebuild();
+      say(t('sortedHint', { sort: t(SORT_TEXT[sort]) }));
+      return;
+    }
+    const below = lane.cards.slice(lane.cards.findIndex((c) => c.href === href) + 1);
+    const next = sort === 'manual' ? (below.find((c) => !isGhost(c.href))?.href ?? null) : null;
+    const column = lane.column;
+    void run(
+      () => api.move(latest(href), column, next),
+      (shown) => {
+        const after = shown.cards.find((c) => c.href === next);
+        const place = after ? after.sort - 0.5 : lastPlace(shown);
+        return withCard(href, (c) => ({ ...c, column, sort: place }))(shown);
+      },
+    );
   }
 
   /**
@@ -222,7 +371,7 @@
   function keyboardDrop(info: DndEvent['info']): boolean {
     if (info.source !== SOURCES.KEYBOARD || info.trigger !== TRIGGERS.DRAG_STOPPED) return false;
     dragging = false;
-    void tick().then(() => focusCursor(true));
+    refocus();
     return true;
   }
 
@@ -248,7 +397,7 @@
     if (!card || !from) return;
     const row = from.cards.findIndex((c) => c.href === card.href);
     const item = from.cards[row];
-    if (!item) return;
+    if (!item) return; // a completed card stays below the open ones
     if (dy !== 0) {
       const to = row + dy;
       if (to < 0 || to >= from.cards.length) return;
@@ -276,47 +425,145 @@
   function go(dx: number, dy: number) {
     const lane = lanes[cursor.lane];
     if (!lane) return;
+    const cards = rows(lane);
     const row = Math.max(
       0,
-      lane.cards.findIndex((c) => c.href === cursor.href),
+      cards.findIndex((c) => c.href === cursor.href),
     );
     if (dy !== 0) {
-      const next = lane.cards[row + dy];
+      const next = cards[row + dy];
       if (next) cursor = { lane: cursor.lane, href: next.href };
       return;
     }
     const target = cursor.lane + dx;
     const other = lanes[target];
     if (!other) return;
-    const card = other.cards[Math.min(row, other.cards.length - 1)];
-    cursor = { lane: target, href: card?.href ?? null };
+    const there = rows(other);
+    cursor = { lane: target, href: there[Math.min(row, there.length - 1)]?.href ?? null };
   }
 
   async function toggle(card: Card) {
     const done = !card.completed;
-    if (await run(() => api.edit(card, { completed: done }))) {
-      say(t(done ? 'completed' : 'reopened', { title: card.title }));
-    }
+    const href = card.href;
+    const sent = run(
+      () => api.edit(latest(href), { completed: done }),
+      withCard(href, (c) => ({ ...c, completed: done })),
+    );
+    if (await sent) say(t(done ? 'completed' : 'reopened', { title: card.title }));
   }
 
-  async function remove(card: Card) {
+  function remove(card: Card) {
     if (!confirm(t('confirmDelete', { title: card.title }))) return;
-    editing = null;
-    await run(() => api.remove(card));
+    details = null;
+    const href = card.href;
+    void run(
+      () => api.remove(latest(href)),
+      (shown) => ({ ...shown, cards: shown.cards.filter((c) => c.href !== href) }),
+    );
   }
 
-  async function create(card: NewCard) {
-    editing = null;
-    const before = new Set(view?.cards.map((c) => c.href));
-    if (await run(() => api.create(card))) {
-      const made = view?.cards.find((c) => !before.has(c.href));
-      if (made) cursor = { lane: cursor.lane, href: made.href };
-    }
+  /** A new card at the end of `column`, shown at once and sent behind it. */
+  function add(column: string | null, title: string) {
+    title = title.replace(/\s+/g, ' ').trim();
+    if (!title) return;
+    const href = `${GHOST}${++ghosts}`;
+    void run(
+      () => api.create({ title, note: '', due: '', tags: [], column }),
+      (shown) => ({
+        ...shown,
+        cards: [
+          ...shown.cards,
+          {
+            href,
+            etag: '',
+            uid: href,
+            title,
+            note: '',
+            due: null,
+            completed: false,
+            tags: [],
+            sort: lastPlace(shown),
+            modified: new Date().toISOString(),
+            column,
+            keyword: null,
+          },
+        ],
+      }),
+    );
   }
 
-  async function edit(card: Card, changes: Changes) {
-    editing = null;
-    await run(() => api.edit(card, changes));
+  function retitle(card: Card, title: string) {
+    typing = null;
+    const href = card.href;
+    void run(
+      () => api.edit(latest(href), { title }),
+      withCard(href, (c) => ({ ...c, title, keyword: null })),
+    );
+    refocus();
+  }
+
+  function edit(card: Card, changes: Changes) {
+    details = null;
+    const href = card.href;
+    const { due, ...rest } = changes;
+    void run(
+      () => api.edit(latest(href), changes),
+      withCard(href, (c) => ({
+        ...c,
+        ...rest,
+        ...(due === undefined ? {} : { due: due || null }),
+      })),
+    );
+    refocus();
+  }
+
+  function startTyping(card: Card) {
+    if (!synced || isGhost(card.href)) return;
+    typing = card.href;
+  }
+
+  /** A click on a card types in it; on its date and tags it opens the details. */
+  function cardClick(event: MouseEvent, card: Card) {
+    const target = event.target as HTMLElement;
+    if (target.closest('button, textarea')) return;
+    if (target.closest('.meta')) details = cardAt(card.href);
+    else startTyping(card);
+  }
+
+  // ── Sorting, and the completed ones ────────────────────────────────────
+
+  const SORT_TEXT: Record<Sort, keyof Messages> = {
+    manual: 'sortManual',
+    due: 'sortDue',
+    title: 'sortTitle',
+    modified: 'sortModified',
+  };
+
+  function sortBy(lane: Lane, sort: Sort) {
+    const { [lane.id]: _, ...others } = sorts;
+    sorts = sort === 'manual' ? others : { ...others, [lane.id]: sort };
+    if (view) prefs.keepSorts(view.list, sorts);
+    sortMenu = null;
+  }
+
+  /** The next way to sort the cursor's lane, said aloud. */
+  function cycleSort() {
+    const lane = lanes[cursor.lane];
+    if (!lane) return;
+    const next = SORTS[(SORTS.indexOf(sortOf(sorts, lane.id)) + 1) % SORTS.length]!;
+    sortBy(lane, next);
+    say(`${lane.column ?? t('noColumn')}: ${t(SORT_TEXT[next])}`);
+  }
+
+  function flipDone(lane: Lane) {
+    flipped = flipped.includes(lane.id)
+      ? flipped.filter((id) => id !== lane.id)
+      : [...flipped, lane.id];
+  }
+
+  function toggleDone() {
+    showDone = !showDone;
+    flipped = [];
   }
 
   // ── Columns ────────────────────────────────────────────────────────────
@@ -337,8 +584,12 @@
 
   function saveColumnOrder() {
     const columns = lanes.slice(1).map((l) => l.column!);
-    if (columns.join('\n') !== view?.columns.join('\n')) void run(() => api.setColumns(columns));
-    else if (stale) rebuild();
+    if (columns.join('\n') !== view?.columns.join('\n')) {
+      void run(
+        () => api.setColumns(columns),
+        (shown) => ({ ...shown, columns }),
+      );
+    } else if (stale) rebuild();
   }
 
   function shiftColumn(by: number) {
@@ -362,15 +613,17 @@
   async function addColumn(name: string) {
     name = name.trim();
     if (!name || !view || !columnOk(name)) return;
-    if (await run(() => api.setColumns([...view!.columns, name]))) {
+    if (await run(() => api.setColumns([...latestColumns(), name]))) {
       newColumn = '';
       cursor = { lane: lanes.length - 1, href: lanes.at(-1)?.cards[0]?.href ?? null };
     }
   }
 
+  const latestColumns = () => confirmed?.columns ?? view?.columns ?? [];
+
   async function removeColumn(name: string) {
     if (!view || !confirm(t('confirmRemoveColumn', { name }))) return;
-    await run(() => api.setColumns(view!.columns.filter((c) => c !== name)));
+    await run(() => api.setColumns(latestColumns().filter((c) => c !== name)));
   }
 
   /** Svelte's `autofocus` only takes the focus from the body; a card holds it here. */
@@ -382,15 +635,25 @@
   async function rename(from: string, to: string) {
     renaming = null;
     to = to.trim();
-    if (to && to !== from && columnOk(to)) await run(() => api.renameColumn(from, to));
+    if (to && to !== from && columnOk(to)) {
+      // The lane's sort is kept under its name.
+      const { [from]: sort, ...others } = sorts;
+      if (await run(() => api.renameColumn(from, to))) {
+        if (sort) {
+          sorts = { ...others, [to]: sort };
+          if (view) prefs.keepSorts(view.list, sorts);
+        }
+      }
+    }
   }
 
   // ── Menu ───────────────────────────────────────────────────────────────
 
   function closeMenu() {
-    if (!menu) return;
+    if (!menu && sortMenu === null) return;
     menu = false;
-    void tick().then(() => focusCursor(true));
+    sortMenu = null;
+    refocus();
   }
 
   /** Runs a menu entry and closes the menu. */
@@ -410,29 +673,38 @@
     }
   }
 
-  const reloadSaying = () => void reload().then((ok) => ok && say(t('reloaded')));
-  const newCard = () => (editing = { card: null, column: lanes[cursor.lane]?.column ?? null });
+  const reloadSaying = () => {
+    void fetchLists();
+    void reload().then((ok) => ok && say(t('reloaded')));
+  };
+
+  /** Puts the caret into the add line of a lane. */
+  function focusAdd(index: number) {
+    document.querySelector<HTMLInputElement>(`[data-add="${index}"]`)?.focus();
+  }
 
   // ── Keyboard ───────────────────────────────────────────────────────────
 
   function keydown(event: KeyboardEvent) {
-    if (menu) {
+    if (menu || sortMenu !== null) {
       if (event.key === 'Escape') closeMenu();
       return;
     }
-    if (editing || help) {
+    if (details || help) {
       if (help && event.key === 'Escape') help = false;
       return;
     }
     const target = event.target as HTMLElement;
+    // The title being typed has its own keys (CardView).
+    if (target.closest('.title-edit')) return;
     if (target.closest('input, textarea, select')) {
       if (event.key === 'Escape' && target === filterInput) {
         filter = '';
         filterInput.blur();
-        void tick().then(() => focusCursor(true));
+        refocus();
       } else if (event.key === 'Escape' || (event.key === 'Enter' && target === filterInput)) {
         target.blur();
-        void tick().then(() => focusCursor(true));
+        refocus();
       }
       return;
     }
@@ -470,19 +742,25 @@
       filterInput.focus();
       filterInput.select();
     } else if (key === 'd') {
-      showDone = !showDone;
+      toggleDone();
+    } else if (key === 'b') {
+      toggleSidebar();
+    } else if (key === 's') {
+      cycleSort();
     } else if (looking) {
       return;
     } else if (key === 'n' && event.shiftKey) {
       columnInput?.focus();
     } else if (key === 'n') {
-      editing = { card: null, column };
-    } else if ((key === 'e' || key === 'Enter') && card) {
-      editing = { card, column: card.column };
-    } else if ((key === 'c' || key === 'x') && card) {
+      focusAdd(cursor.lane);
+    } else if (key === 'Enter' && card) {
+      startTyping(card);
+    } else if (key === 'e' && card && !isGhost(card.href)) {
+      details = card;
+    } else if ((key === 'c' || key === 'x') && card && !isGhost(card.href)) {
       void toggle(card);
-    } else if ((key === 'Delete' || key === 'Backspace') && card) {
-      void remove(card);
+    } else if ((key === 'Delete' || key === 'Backspace') && card && !isGhost(card.href)) {
+      remove(card);
     } else if (key === 'F2' && column !== null) {
       renaming = column;
     } else {
@@ -503,9 +781,10 @@
     if (cursor.lane !== index || cursor.href !== href) cursor = { lane: index, href };
   }
 
-  /** A click anywhere but in the menu closes it. */
+  /** A click anywhere but in an open menu closes it; one beside the open sidebar, on a phone, that. */
   function clickAway(event: MouseEvent) {
-    if (menu && !(event.target as HTMLElement).closest('.menu-anchor')) closeMenu();
+    const target = event.target as HTMLElement;
+    if ((menu || sortMenu !== null) && !target.closest('.menu-anchor')) closeMenu();
   }
 
   /** The keys, and the text that says what they do. */
@@ -515,11 +794,14 @@
     ['keysLift', 'kLift'],
     ['Alt + ← →', 'kColumn'],
     ['n', 'kNew'],
-    ['keysEdit', 'kEdit'],
+    ['Enter', 'kType'],
+    ['e', 'kEdit'],
     ['c', 'kComplete'],
     ['keysDelete', 'kDelete'],
     ['keysFilter', 'kFilter'],
+    ['s', 'kSort'],
     ['d', 'kDone'],
+    ['b', 'kSidebar'],
     ['r', 'kReload'],
     ['t', 'kTheme'],
     ['Shift + n', 'kNewColumn'],
@@ -531,7 +813,26 @@
 
 <svelte:window onkeydowncapture={keydown} onclick={clickAway} />
 
+{#snippet entry(icon: IconName, text: string, key = '')}
+  <Icon name={icon} /><span>{text}</span>{#if key}<kbd>{key}</kbd>{/if}
+{/snippet}
+
+{#snippet cardView(card: Item)}
+  <CardView
+    {card}
+    typing={typing === card.href}
+    ontoggle={() => toggle(card)}
+    onsave={(title) => retitle(card, title)}
+    oncancel={() => {
+      typing = null;
+      refocus();
+    }}
+    ondetails={() => (details = cardAt(card.href))}
+  />
+{/snippet}
+
 {#snippet laneView(lane: Lane, index: number)}
+  {@const sort = sortOf(sorts, lane.id)}
   <header class="lane-head">
     {#if renaming !== null && renaming === lane.column}
       <input
@@ -547,30 +848,55 @@
     {:else}
       <h2 ondblclick={() => (renaming = lane.column)}>{lane.column ?? t('noColumn')}</h2>
       <span class="count">{lane.cards.length}</span>
-      <span class="actions">
-        <button
-          title={t('newCardKey')}
-          aria-label={t('newCard')}
-          onclick={() => (editing = { card: null, column: lane.column })}
-        >
-          +
-        </button>
+      <span class="actions" class:pinned={sort !== 'manual' || sortMenu === lane.id}>
         {#if lane.column !== null}
           <button
+            class="icon-button hover-only"
             title={t('renameKey')}
             aria-label={t('rename')}
             onclick={() => (renaming = lane.column)}
           >
-            ✎
+            <Icon name="pencil" />
           </button>
           <button
+            class="icon-button hover-only"
             title={t('removeColumn')}
             aria-label={t('removeColumn')}
             onclick={() => removeColumn(lane.column!)}
           >
-            ×
+            <Icon name="trash" />
           </button>
         {/if}
+        <span class="menu-anchor">
+          <button
+            class="icon-button"
+            class:active={sort !== 'manual'}
+            title={`${t('sort')}: ${t(SORT_TEXT[sort])}  (s)`}
+            aria-label={t('sort')}
+            aria-haspopup="menu"
+            aria-expanded={sortMenu === lane.id}
+            onclick={() => (sortMenu = sortMenu === lane.id ? null : lane.id)}
+          >
+            <Icon name="sort" />
+          </button>
+          {#if sortMenu === lane.id}
+            <div class="menu glass" role="menu">
+              <div class="menu-title">{t('sort')}</div>
+              {#each SORTS as way (way)}
+                <button
+                  role="menuitemradio"
+                  aria-checked={sort === way}
+                  onclick={() => sortBy(lane, way)}
+                >
+                  <span class="tick">
+                    {#if sort === way}<Icon name="check" />{/if}
+                  </span>
+                  <span>{t(SORT_TEXT[way])}</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </span>
       </span>
     {/if}
   </header>
@@ -583,7 +909,8 @@
       type: 'card',
       flipDurationMs: FLIP,
       zoneTabIndex: -1,
-      dragDisabled: !synced,
+      dragDisabled: !synced || typing !== null,
+      delayTouchStart: true,
       dropTargetStyle: {},
       dropTargetClasses: ['drop-target'],
     }}
@@ -591,156 +918,218 @@
     onfinalize={(e) => cardsFinalize(index, e)}
   >
     {#each lane.cards as card (card.id)}
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
       <article
         class="card"
         class:current={cursor.href === card.href}
+        class:ghost={isGhost(card.href)}
         class:shadow={card[SHADOW_ITEM_MARKER_PROPERTY_NAME as keyof Item]}
         data-href={card.href}
         animate:flip={{ duration: FLIP }}
-        ondblclick={() => (editing = { card: cardAt(card.href), column: card.column })}
+        onclick={(e) => cardClick(e, card)}
       >
-        <CardView {card} ontoggle={() => toggle(card)} />
+        {@render cardView(card)}
       </article>
     {/each}
   </div>
-{/snippet}
-
-<header class="bar glass">
-  <h1 class="brand"><Logo /> davboard</h1>
-  {#if session.fixed}
-    <span class="list">{listName}</span>
-  {:else}
-    <button class="list" onclick={onswitch} title={t('changeList')}>{listName}</button>
-  {/if}
-  {#if view !== null && !synced}<span class="sync">{t('syncing')}</span>{/if}
-  <span class="grow"></span>
-  <input
-    bind:this={filterInput}
-    bind:value={filter}
-    class="filter"
-    type="search"
-    placeholder={t('filterKey')}
-    aria-label={t('filter')}
-  />
-  <button
-    class="primary round"
-    onclick={newCard}
-    title={t('newCardKey')}
-    aria-label={t('newCard')}
-    disabled={!synced}
+  <form
+    class="add-line"
+    onsubmit={(e) => {
+      e.preventDefault();
+      const input = e.currentTarget.elements.namedItem('title') as HTMLInputElement;
+      add(lane.column, input.value);
+      input.value = '';
+    }}
   >
-    +
-  </button>
-  <div class="menu-anchor">
-    <button
-      class="quiet round"
-      onclick={() => (menu = !menu)}
-      title={t('menu')}
-      aria-label={t('menu')}
-      aria-haspopup="menu"
-      aria-expanded={menu}
-    >
-      ⋯
+    <Icon name="plus" />
+    <input
+      name="title"
+      data-add={index}
+      placeholder={t('addCard')}
+      aria-label={t('addCardIn', { column: lane.column ?? t('noColumn') })}
+      autocomplete="off"
+      enterkeyhint="done"
+      disabled={!synced}
+      onfocus={() => {
+        if (cursor.lane !== index) cursor = { lane: index, href: rows(lane)[0]?.href ?? null };
+      }}
+    />
+  </form>
+  {#if lane.done.length}
+    <button class="done-toggle" aria-expanded={doneShown(lane)} onclick={() => flipDone(lane)}>
+      <Icon name="chevron" />
+      <span>{t('completedCount', { n: lane.done.length })}</span>
     </button>
-    {#if menu}
-      <div class="menu glass" role="menu">
-        <button
-          role="menuitemcheckbox"
-          aria-checked={showDone}
-          onclick={() => pick(() => (showDone = !showDone))}
-        >
-          <span>{showDone ? '✓ ' : ''}{t('showCompleted')}</span><kbd>d</kbd>
-        </button>
-        <button role="menuitem" onclick={() => pick(reloadSaying)}>
-          <span>{t('reload')}</span><kbd>r</kbd>
-        </button>
-        <button role="menuitem" onclick={() => pick(() => (theme = toggleTheme()))}>
-          <span>{t(theme === 'dark' ? 'light' : 'dark')}</span><kbd>t</kbd>
-        </button>
-        <button role="menuitem" onclick={() => pick(language.toggle)}>
-          <span>{t('language')}</span>
-        </button>
-        <button role="menuitem" onclick={() => pick(() => (help = true))}>
-          <span>{t('shortcuts')}</span><kbd>?</kbd>
-        </button>
-        {#if !session.fixed}
-          <hr />
-          <div class="who">
-            {session.user} · {session.server.replace(/^https?:\/\/([^/]+).*$/, '$1')}
-          </div>
-          <button role="menuitem" onclick={() => pick(onswitch)}>
-            <span>{t('changeList')}</span>
-          </button>
-          <button role="menuitem" class="danger" onclick={() => pick(() => void signOut())}>
-            <span>{t('signOut')}</span>
-          </button>
-        {/if}
+    {#if doneShown(lane)}
+      <div class="cards done" data-lane={index}>
+        {#each lane.done as card (card.id)}
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
+          <article
+            class="card"
+            class:current={cursor.href === card.href}
+            data-href={card.href}
+            tabindex="0"
+            onclick={(e) => cardClick(e, card)}
+          >
+            {@render cardView(card)}
+          </article>
+        {/each}
       </div>
     {/if}
-  </div>
-</header>
+  {/if}
+{/snippet}
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<main class="board" class:syncing={!synced} aria-busy={pending > 0} onfocusin={focusin}>
-  {#if view === null}
-    <p class="empty">{pending > 0 ? t('loadingList') : t('loadFailed')}</p>
-  {:else}
-    {#if lanes[0]}
-      <section class="lane catch-all glass" class:current={cursor.lane === 0}>
-        {@render laneView(lanes[0], 0)}
-      </section>
-    {/if}
-    <div
-      class="columns"
-      use:dndzone={{
-        items: lanes.slice(1),
-        type: 'column',
-        flipDurationMs: FLIP,
-        zoneTabIndex: -1,
-        zoneItemTabIndex: -1,
-        dragDisabled: !synced,
-        dropTargetStyle: {},
-      }}
-      onconsider={columnsConsider}
-      onfinalize={columnsFinalize}
-    >
-      {#each lanes.slice(1) as lane, i (lane.id)}
-        <section
-          class="lane glass"
-          class:current={cursor.lane === i + 1}
-          animate:flip={{ duration: FLIP }}
-        >
-          {@render laneView(lane, i + 1)}
-        </section>
-      {/each}
-    </div>
-    <section class="lane add glass">
-      <form
-        onsubmit={(e) => {
-          e.preventDefault();
-          void addColumn(newColumn);
-        }}
+<div class="shell" class:with-sidebar={sidebar}>
+  {#if sidebar}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="scrim" onclick={toggleSidebar}></div>
+    <Sidebar {lists} current={shownList} currentName={listName} {who} onpick={switchList} />
+  {/if}
+  <div class="main">
+    <header class="bar glass">
+      <button
+        class="icon-button"
+        class:active={sidebar}
+        onclick={toggleSidebar}
+        title={t('listsKey')}
+        aria-label={t('lists')}
+        aria-expanded={sidebar}
       >
+        <Icon name="sidebar" />
+      </button>
+      <h1 class="list">
+        <span class="dot" style:--dot={currentList?.color}></span>
+        <span class="name">{listName}</span>
+      </h1>
+      {#if view !== null && !synced}<span class="sync">{t('syncing')}</span>{/if}
+      <span class="grow"></span>
+      <label class="filter">
+        <Icon name="search" />
         <input
-          bind:this={columnInput}
-          bind:value={newColumn}
-          placeholder={t('newColumnKey')}
-          aria-label={t('newColumn')}
+          bind:this={filterInput}
+          bind:value={filter}
+          type="search"
+          placeholder={t(roomy ? 'filterKey' : 'filter')}
+          aria-label={t('filter')}
         />
-      </form>
-      {#if view.suggestions.length}
-        <p class="hint">{t('suggestions')}</p>
-        <div class="suggestions">
-          {#each view.suggestions as tag (tag)}
-            <button onclick={() => addColumn(tag)} title={t('makeColumn', { tag })}>{tag}</button>
+      </label>
+      <div class="menu-anchor">
+        <button
+          class="icon-button"
+          onclick={() => (menu = !menu)}
+          title={t('menu')}
+          aria-label={t('menu')}
+          aria-haspopup="menu"
+          aria-expanded={menu}
+        >
+          <Icon name="more" />
+        </button>
+        {#if menu}
+          <div class="menu glass" role="menu">
+            <button
+              role="menuitemcheckbox"
+              aria-checked={showDone}
+              onclick={() => pick(toggleDone)}
+            >
+              {@render entry('eye', t(showDone ? 'hideCompleted' : 'showCompleted'), 'd')}
+            </button>
+            <button role="menuitem" onclick={() => pick(reloadSaying)}>
+              {@render entry('reload', t('reload'), 'r')}
+            </button>
+            <button role="menuitem" onclick={() => pick(() => (theme = toggleTheme()))}>
+              {@render entry(
+                theme === 'dark' ? 'sun' : 'moon',
+                t(theme === 'dark' ? 'light' : 'dark'),
+                't',
+              )}
+            </button>
+            <button role="menuitem" onclick={() => pick(language.toggle)}>
+              {@render entry('globe', t('language'))}
+            </button>
+            <button role="menuitem" onclick={() => pick(() => (help = true))}>
+              {@render entry('keyboard', t('shortcuts'), '?')}
+            </button>
+            {#if !session.fixed}
+              <hr />
+              <div class="who">{who}</div>
+              <button role="menuitem" class="danger" onclick={() => pick(() => void signOut())}>
+                {@render entry('exit', t('signOut'))}
+              </button>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    </header>
+
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <main class="board" class:syncing={!synced} aria-busy={pending > 0} onfocusin={focusin}>
+      {#if view === null}
+        <p class="empty">{pending > 0 || !synced ? t('loadingList') : t('loadFailed')}</p>
+      {:else}
+        {#if lanes[0]}
+          <section class="lane catch-all" class:current={cursor.lane === 0}>
+            {@render laneView(lanes[0], 0)}
+          </section>
+        {/if}
+        <div
+          class="columns"
+          use:dndzone={{
+            items: lanes.slice(1),
+            type: 'column',
+            flipDurationMs: FLIP,
+            zoneTabIndex: -1,
+            zoneItemTabIndex: -1,
+            dragDisabled: !synced || typing !== null,
+            delayTouchStart: true,
+            dropTargetStyle: {},
+          }}
+          onconsider={columnsConsider}
+          onfinalize={columnsFinalize}
+        >
+          {#each lanes.slice(1) as lane, i (lane.id)}
+            <section
+              class="lane"
+              class:current={cursor.lane === i + 1}
+              animate:flip={{ duration: FLIP }}
+            >
+              {@render laneView(lane, i + 1)}
+            </section>
           {/each}
         </div>
-      {:else if view.columns.length === 0}
-        <p class="hint">{t('columnHint')}</p>
+        <section class="lane add">
+          <form
+            class="add-line"
+            onsubmit={(e) => {
+              e.preventDefault();
+              void addColumn(newColumn);
+            }}
+          >
+            <Icon name="plus" />
+            <input
+              bind:this={columnInput}
+              bind:value={newColumn}
+              placeholder={t('newColumnKey')}
+              aria-label={t('newColumn')}
+              autocomplete="off"
+            />
+          </form>
+          {#if view.suggestions.length}
+            <p class="hint">{t('suggestions')}</p>
+            <div class="suggestions">
+              {#each view.suggestions as tag (tag)}
+                <button onclick={() => addColumn(tag)} title={t('makeColumn', { tag })}>
+                  {tag}
+                </button>
+              {/each}
+            </div>
+          {:else if view.columns.length === 0}
+            <p class="hint">{t('columnHint')}</p>
+          {/if}
+        </section>
       {/if}
-    </section>
-  {/if}
-</main>
+    </main>
+  </div>
+</div>
 
 <div aria-live="polite">
   {#if toast}
@@ -748,23 +1137,19 @@
       {toast.text}
     </div>
   {:else if hidden > 0}
-    <div class="toast glass quiet">
-      {t(filter ? 'hiddenFilter' : 'hiddenDone', { n: hidden })}
-    </div>
+    <div class="toast glass quiet">{t('hiddenFilter', { n: hidden })}</div>
   {/if}
 </div>
 
-{#if editing}
+{#if details}
   <CardDialog
-    card={editing.card}
-    column={editing.column}
+    card={details}
     {knownTags}
-    oncreate={create}
     onedit={edit}
     ondelete={remove}
     onclose={() => {
-      editing = null;
-      void tick().then(() => focusCursor(true));
+      details = null;
+      refocus();
     }}
   />
 {/if}

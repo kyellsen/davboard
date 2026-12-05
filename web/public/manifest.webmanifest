@@ -1,0 +1,14 @@
+{
+  "name": "davboard",
+  "short_name": "davboard",
+  "description": "A kanban board on a CalDAV task list",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#e4eef6",
+  "theme_color": "#00679e",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

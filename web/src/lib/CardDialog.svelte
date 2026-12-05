@@ -1,29 +1,26 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import type { Card, Changes, NewCard } from './api';
+  import type { Card, Changes } from './api';
   import { fromFields, toFields } from './due';
   import { t } from './i18n.svelte';
 
   type Props = {
-    /** The card to edit; null creates one in `column`. */
-    card: Card | null;
-    column: string | null;
+    card: Card;
     knownTags: string[];
-    oncreate: (card: NewCard) => void;
     onedit: (card: Card, changes: Changes) => void;
     ondelete: (card: Card) => void;
     onclose: () => void;
   };
-  let { card, column, knownTags, oncreate, onedit, ondelete, onclose }: Props = $props();
+  let { card, knownTags, onedit, ondelete, onclose }: Props = $props();
 
   // The form starts from the card as it was opened and is compared with it on
   // save, so only what the user changed is written.
   const initial = untrack(() => ({
-    title: card?.title ?? '',
-    note: card?.note ?? '',
-    tags: (card?.tags ?? []).join(', '),
-    ...toFields(card?.due ?? null),
-    completed: card?.completed ?? false,
+    title: card.title,
+    note: card.note,
+    tags: card.tags.join(', '),
+    ...toFields(card.due),
+    completed: card.completed,
   }));
   let form = $state({ ...initial });
   let element: HTMLDialogElement;
@@ -39,10 +36,6 @@
   function save(event: SubmitEvent) {
     event.preventDefault();
     const due = fromFields(form);
-    if (!card) {
-      oncreate({ title: form.title, note: form.note, due, tags: tagList(form.tags), column });
-      return;
-    }
     const changes: Changes = {};
     if (form.title !== initial.title) changes.title = form.title;
     if (form.note !== initial.note) changes.note = form.note;
@@ -53,6 +46,19 @@
     else onclose();
   }
 
+  /** The day `days` from today, as the date field wants it. */
+  function inDays(days: number): string {
+    const day = new Date();
+    day.setDate(day.getDate() + days);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
+  }
+  const quick = [
+    ['today', 0],
+    ['tomorrow', 1],
+    ['nextWeek', 7],
+  ] as const;
+
   function keydown(event: KeyboardEvent) {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey))
       element.querySelector('form')?.requestSubmit();
@@ -61,7 +67,7 @@
 
 <dialog bind:this={element} {onclose} onkeydown={keydown}>
   <form onsubmit={save}>
-    <h2>{card ? t('editTask') : column ? t('newTaskIn', { column }) : t('newCard')}</h2>
+    <h2>{t('editTask')}</h2>
     <label>
       {t('title')}
       <!-- svelte-ignore a11y_autofocus -->
@@ -81,6 +87,16 @@
         <input type="time" bind:value={form.time} disabled={!form.date} />
       </label>
     </div>
+    <div class="quick">
+      {#each quick as [name, days] (name)}
+        <button type="button" onclick={() => (form.date = inDays(days))}>{t(name)}</button>
+      {/each}
+      {#if form.date}
+        <button type="button" onclick={() => ((form.date = ''), (form.time = ''))}>
+          {t('noDate')}
+        </button>
+      {/if}
+    </div>
     <label>
       {t('tags')}
       <input
@@ -93,16 +109,12 @@
     <datalist id="known-tags">
       {#each knownTags as tag (tag)}<option value={tag}></option>{/each}
     </datalist>
-    {#if card}
-      <label class="inline">
-        <input type="checkbox" bind:checked={form.completed} />
-        {t('done')}
-      </label>
-    {/if}
+    <label class="inline">
+      <input type="checkbox" bind:checked={form.completed} />
+      {t('done')}
+    </label>
     <footer>
-      {#if card}
-        <button type="button" class="danger" onclick={() => ondelete(card)}>{t('delete')}</button>
-      {/if}
+      <button type="button" class="danger" onclick={() => ondelete(card)}>{t('delete')}</button>
       <span class="spacer"></span>
       <button type="button" onclick={() => element.close()}>{t('cancel')}</button>
       <button type="submit" class="primary" title="Ctrl+Enter">{t('save')}</button>
@@ -114,7 +126,7 @@
   form {
     display: grid;
     gap: 0.8rem;
-    width: min(30rem, 86vw);
+    width: min(32rem, 86vw);
   }
   h2 {
     margin: 0;
@@ -138,6 +150,17 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 0.8rem;
+  }
+  .quick {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: -0.3rem;
+  }
+  .quick button {
+    padding: 0.2rem 0.75rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.86rem;
   }
   textarea {
     resize: vertical;

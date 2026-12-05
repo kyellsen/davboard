@@ -17,8 +17,7 @@ use crate::{
     dav::{Dav, DavError, Resource},
     ical::Item,
     order::{self, Placement},
-    settings::{self, Settings},
-    stage,
+    settings, stage,
     task::{self, Changes, Task},
 };
 
@@ -298,16 +297,25 @@ impl Board {
         Ok(self.view(columns))
     }
 
-    fn columns(&self) -> Result<Vec<String>> {
-        settings::load(&self.settings)
-            .map(|settings| settings.columns)
-            .map_err(|e| BoardError::Server(e.to_string()))
+    /// The settings file, with the columns of an older one handed to this
+    /// list (`Settings::adopt`) and the file rewritten when that happened.
+    fn settings(&self) -> Result<settings::Settings> {
+        let failed = |e: std::io::Error| BoardError::Server(e.to_string());
+        let mut settings = settings::load(&self.settings).map_err(failed)?;
+        if settings.adopt(self.dav.list_href()) {
+            settings::save(&self.settings, &settings).map_err(failed)?;
+        }
+        Ok(settings)
     }
 
+    fn columns(&self) -> Result<Vec<String>> {
+        Ok(self.settings()?.columns_of(self.dav.list_href()).to_vec())
+    }
+
+    /// Keeps the columns of this list; other lists' columns stay as they are.
     fn save(&self, columns: &[String]) -> Result<()> {
-        let settings = Settings {
-            columns: columns.to_vec(),
-        };
+        let mut settings = self.settings()?;
+        settings.set_columns(self.dav.list_href(), columns.to_vec());
         settings::save(&self.settings, &settings).map_err(|e| BoardError::Server(e.to_string()))
     }
 
@@ -370,7 +378,11 @@ impl Board {
                 })
             })
             .collect();
-        cards.sort_by(|a, b| (a.task.sort, &a.href).cmp(&(b.task.sort, &b.href)));
+        // Open cards first, completed ones below them; within each, the
+        // manual order.
+        cards.sort_by(|a, b| {
+            (a.task.completed, a.task.sort, &a.href).cmp(&(b.task.completed, b.task.sort, &b.href))
+        });
         cards
     }
 

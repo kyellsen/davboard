@@ -280,6 +280,7 @@ pub async fn run(command: Command, session: &Arc<Session>) -> Done {
                         "chosen": list.href.trim_end_matches('/') == account.list.trim_end_matches('/'),
                         "href": list.href,
                         "name": list.name,
+                        "color": list.color,
                     })
                 })
                 .collect())
@@ -363,6 +364,14 @@ async fn choose(arguments: Use, session: &Arc<Session>) -> Done {
     if arguments.list.is_none() && arguments.settings_dir.is_none() {
         return Err(Failure::Usage("name a task list, or --settings-dir".into()));
     }
+    // An account from the environment is not stored, so a choice made by
+    // one command would be gone for the next.
+    let stored = || match session.config.fixed {
+        Some(_) => Err(Failure::Usage(
+            "the account comes from the environment; DAVBOARD_LIST names its list".into(),
+        )),
+        None => Ok(()),
+    };
     if let Some(wanted) = &arguments.list {
         let (_, lists) = setup::lists(session).await?;
         let path = |href: &str| href.trim_end_matches('/').to_owned();
@@ -379,9 +388,11 @@ async fn choose(arguments: Use, session: &Arc<Session>) -> Done {
                 all.join(", ")
             )));
         };
+        stored()?;
         setup::choose(session, &list.href).await?;
     }
     if let Some(dir) = arguments.settings_dir {
+        stored()?;
         let session = session.clone();
         blocking(move || session.update(|account| account.settings_dir = Some(dir))).await?;
     }

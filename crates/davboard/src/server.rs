@@ -385,7 +385,7 @@ async fn lists(State(app): State<Arc<App>>) -> Told {
     let (account, lists) = setup::lists(&app.session).await?;
     let lists: Vec<Value> = lists
         .into_iter()
-        .map(|list| json!({"href": list.href, "name": list.name}))
+        .map(|list| json!({"href": list.href, "name": list.name, "color": list.color}))
         .collect();
     Ok(Json(json!({"chosen": account.list, "lists": lists})))
 }

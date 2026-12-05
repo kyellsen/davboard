@@ -3,62 +3,82 @@
  * duration the page uses is named here and nowhere else. A new look is a
  * change to this file.
  *
- * The look is translucent panes over a calm wash of colour — depth from
- * blur and soft shadow, one accent, generous radii. Colours are
+ * The look is two things mixed. From Nextcloud's apps: its blue as the one
+ * accent, a blue wash behind everything, and content that stands out —
+ * white cards with a visible edge, dark text, full-strength controls. From
+ * Apple's translucent panes: bar, sidebar and menus are glass over the
+ * wash, with blur, soft shadow and generous radii. Colours are
  * `light-dark()` pairs; `color-scheme` on <html> decides the side
- * (lib/theme.ts). The three media queries at the end take the glass away for
+ * (lib/theme.ts). The media queries at the end take the glass away for
  * people who asked their system for less transparency, more contrast or
- * less motion.
+ * less motion, and make the controls finger-sized on a touch screen.
  */
 
 :root {
   color-scheme: light dark;
 
   /* ── Colour ─────────────────────────────────────────────────────────── */
-  --accent: light-dark(#0b7a5c, #5ad6ab);
-  --on-accent: light-dark(#ffffff, #05261b);
-  --text: light-dark(#17201c, #eef2ef);
-  --muted: light-dark(#5d6964, #a2ada8);
-  --danger: light-dark(#b3392b, #ff9a8a);
+  --accent: light-dark(#00679e, #5cb8ec);
+  --accent-strong: light-dark(#00527e, #8fd0f5);
+  --accent-soft: light-dark(rgb(0 103 158 / 0.13), rgb(92 184 236 / 0.2));
+  --on-accent: light-dark(#ffffff, #04263a);
+  --text: light-dark(#16222e, #e9eff4);
+  --muted: light-dark(#54636f, #a3b3c0);
+  --danger: light-dark(#c0271d, #ff9a8a);
   --today: light-dark(#8a5a00, #f0c56a);
 
   /* The wash behind everything: a base and three soft lights. */
-  --bg: light-dark(#eef1ee, #0e1412);
-  --wash-a: light-dark(#bfe6d6, #123c30);
-  --wash-b: light-dark(#cfdcf5, #17274a);
-  --wash-c: light-dark(#f3e2c6, #3a2a18);
+  --bg: light-dark(#e4eef6, #0d141b);
+  --wash-a: light-dark(#8ecbf0, #0e4467);
+  --wash-b: light-dark(#bcc9f6, #1c2756);
+  --wash-c: light-dark(#cdeee4, #10362f);
 
   /* Glass: what a pane lays over the wash, and the light on its edge. */
-  --glass: light-dark(rgb(255 255 255 / 0.5), rgb(40 48 45 / 0.5));
-  --glass-strong: light-dark(rgb(255 255 255 / 0.72), rgb(30 37 35 / 0.74));
-  --glass-edge: light-dark(rgb(255 255 255 / 0.75), rgb(255 255 255 / 0.11));
-  --line: light-dark(rgb(20 40 32 / 0.11), rgb(255 255 255 / 0.1));
-  --card: light-dark(rgb(255 255 255 / 0.9), rgb(52 61 58 / 0.86));
-  --card-hover: light-dark(#ffffff, rgb(62 72 68 / 0.95));
-  --field: light-dark(rgb(255 255 255 / 0.7), rgb(0 0 0 / 0.24));
-  --chip: light-dark(rgb(20 40 32 / 0.07), rgb(255 255 255 / 0.09));
-  --veil: light-dark(rgb(20 30 26 / 0.22), rgb(0 0 0 / 0.5));
+  --glass: light-dark(rgb(255 255 255 / 0.56), rgb(34 44 55 / 0.55));
+  --glass-strong: light-dark(rgb(255 255 255 / 0.8), rgb(26 35 44 / 0.8));
+  --glass-edge: light-dark(rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.1));
+  --line: light-dark(rgb(15 45 70 / 0.16), rgb(255 255 255 / 0.11));
+
+  /* Content: a lane is a quiet tray, a card is paper on it. */
+  --lane: light-dark(rgb(246 250 253 / 0.72), rgb(30 39 49 / 0.62));
+  --card: light-dark(#ffffff, #2b3743);
+  --card-hover: light-dark(#ffffff, #33414f);
+  --card-line: light-dark(rgb(15 45 70 / 0.2), rgb(255 255 255 / 0.12));
+  --check-line: light-dark(#7d8c99, #8496a5);
+  --field: light-dark(#ffffff, rgb(0 0 0 / 0.26));
+  --chip: light-dark(rgb(0 70 110 / 0.09), rgb(255 255 255 / 0.1));
+  --chip-text: light-dark(#35485a, #c3d0da);
+  --veil: light-dark(rgb(12 30 46 / 0.3), rgb(0 0 0 / 0.52));
+  /* A list without a colour of its own shows the accent. */
+  --dot: var(--accent);
 
   /* ── Shape ──────────────────────────────────────────────────────────── */
-  --radius-pane: 22px;
-  --radius-card: 14px;
+  --radius-pane: 20px;
+  --radius-card: 13px;
   --radius-control: 11px;
   --radius-pill: 999px;
+
+  /* ── Size ───────────────────────────────────────────────────────────── */
+  --icon: 1.3rem;
+  --control: 2.5rem;
+  --control-small: 2rem;
+  --check: 1.4rem;
 
   /* ── Depth ──────────────────────────────────────────────────────────── */
   --backdrop: blur(26px) saturate(1.7);
   --shadow-pane:
-    0 1px 1px rgb(0 0 0 / 0.03), 0 10px 30px light-dark(rgb(20 50 40 / 0.08), rgb(0 0 0 / 0.3));
-  --shadow-card: 0 1px 2px light-dark(rgb(20 50 40 / 0.08), rgb(0 0 0 / 0.28));
+    0 1px 1px rgb(0 0 0 / 0.03), 0 10px 30px light-dark(rgb(10 50 80 / 0.1), rgb(0 0 0 / 0.3));
+  --shadow-card: 0 1px 2px light-dark(rgb(10 50 80 / 0.12), rgb(0 0 0 / 0.3));
   --shadow-lift:
-    0 2px 4px light-dark(rgb(20 50 40 / 0.08), rgb(0 0 0 / 0.3)),
-    0 12px 28px light-dark(rgb(20 50 40 / 0.16), rgb(0 0 0 / 0.42));
-  --shadow-dialog: 0 24px 70px light-dark(rgb(20 50 40 / 0.24), rgb(0 0 0 / 0.6));
+    0 2px 4px light-dark(rgb(10 50 80 / 0.1), rgb(0 0 0 / 0.3)),
+    0 12px 28px light-dark(rgb(10 50 80 / 0.18), rgb(0 0 0 / 0.42));
+  --shadow-dialog: 0 24px 70px light-dark(rgb(10 50 80 / 0.28), rgb(0 0 0 / 0.6));
 
   /* ── Space ──────────────────────────────────────────────────────────── */
   --gap: 0.85rem;
-  --pad: 0.75rem;
-  --lane-width: 19rem;
+  --edge: 0.75rem;
+  --lane-width: 19.5rem;
+  --sidebar-width: 15rem;
 
   /* ── Motion ─────────────────────────────────────────────────────────── */
   --quick: 130ms;
@@ -70,15 +90,23 @@
   --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Noto Sans Mono', monospace;
 }
 
+/* A finger needs more than a pointer does. */
+@media (pointer: coarse) {
+  :root {
+    --control: 2.75rem;
+    --control-small: 2.5rem;
+    --check: 1.6rem;
+  }
+}
+
 /* Solid panes for people who asked for less transparency or more contrast. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root {
     --backdrop: none;
-    --glass: light-dark(#f7f9f7, #1d2422);
-    --glass-strong: light-dark(#ffffff, #202826);
-    --card: light-dark(#ffffff, #2c3532);
-    --card-hover: light-dark(#ffffff, #343e3a);
-    --field: light-dark(#ffffff, #151b19);
+    --glass: light-dark(#f4f8fb, #1b242d);
+    --glass-strong: light-dark(#ffffff, #1e2832);
+    --lane: light-dark(#f4f8fb, #1b242d);
+    --field: light-dark(#ffffff, #121920);
     --wash-a: transparent;
     --wash-b: transparent;
     --wash-c: transparent;
@@ -87,10 +115,12 @@
 
 @media (prefers-contrast: more) {
   :root {
-    --muted: light-dark(#2f3a35, #d5ddd9);
+    --muted: light-dark(#2c3843, #d6dee5);
     --line: light-dark(rgb(0 0 0 / 0.55), rgb(255 255 255 / 0.6));
+    --card-line: var(--line);
+    --check-line: var(--text);
     --glass-edge: var(--line);
-    --accent: light-dark(#075540, #8cf0cb);
+    --accent: light-dark(#004a72, #9bd6f7);
   }
 }
 

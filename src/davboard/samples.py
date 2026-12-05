@@ -10,7 +10,9 @@ shows the board as it will look in use. The people are invented.
 from datetime import date, timedelta
 
 # (title, tags, days until due or None, note, completed)
-TASKS: list[tuple[str, list[str], int | None, str, bool]] = [
+Sample = tuple[str, list[str], int | None, str, bool]
+
+TASKS: list[Sample] = [
     ("ANFRAGE Petersen Kirschbaum", ["ANFRAGE"], 2, "Ruft zurück, Rückschnitt am Haus", False),
     ("ANFRAGE Kita Sonnenweg Spielplatz", [], None, "Totholz über der Schaukel", False),
     ("ANGEBOT Müller Weide", ["ANGEBOT", "Privat"], -1, "Zufahrt über den Hof", False),
@@ -23,6 +25,16 @@ TASKS: list[tuple[str, list[str], int | None, str, bool]] = [
     ("ANGEBOT Clausen Obstbaumschnitt", ["ANGEBOT"], -6, "", True),
 ]
 
+# The demo's second list, so that switching lists has somewhere to go.
+PRIVATE_LIST = ("privat", "Privat", "#2f9e6e", ["HEUTE", "WOCHE"])
+PRIVATE_TASKS: list[Sample] = [
+    ("HEUTE Altglas wegbringen", ["HEUTE"], 0, "", False),
+    ("HEUTE Geschenk für Oma bestellen", ["HEUTE"], 1, "", False),
+    ("WOCHE Fahrrad zur Inspektion", ["WOCHE"], 4, "Bremsen quietschen", False),
+    ("Steuerunterlagen sortieren", [], 12, "", False),
+    ("Zahnarzttermin ausmachen", [], None, "", True),
+]
+
 CREATED = "20261101T080000Z"
 
 
@@ -33,11 +45,13 @@ def escape(text: str) -> str:
     return text
 
 
-def calendars(today: date) -> list[tuple[str, str]]:
-    """The demo tasks as ``(file name, calendar object)``, due around ``today``."""
+def calendars(
+    today: date, tasks: list[Sample] | None = None, prefix: str = "davboard-demo"
+) -> list[tuple[str, str]]:
+    """Sample tasks as ``(file name, calendar object)``, due around ``today``."""
     items = []
-    for number, (title, tags, due_in, note, completed) in enumerate(TASKS, start=1):
-        uid = f"davboard-demo-{number:02d}"
+    for number, (title, tags, due_in, note, completed) in enumerate(tasks or TASKS, start=1):
+        uid = f"{prefix}-{number:02d}"
         lines = [
             "BEGIN:VCALENDAR",
             "VERSION:2.0",
@@ -46,6 +60,8 @@ def calendars(today: date) -> list[tuple[str, str]]:
             f"UID:{uid}",
             f"CREATED:{CREATED}",
             f"DTSTAMP:{CREATED}",
+            # Changed one after the other, so "last change" has an order to show.
+            f"LAST-MODIFIED:202611{number:02d}T090000Z",
             f"SUMMARY:{escape(title)}",
             f"X-APPLE-SORT-ORDER:{number * 1000}",
         ]

@@ -9,14 +9,11 @@
 
   type Props = {
     session: State;
-    /** The list picker was opened from the board; there is a way back. */
-    switching: boolean;
     notice: string;
     onsession: (next: State, said?: string) => void;
-    onback: () => void;
     onrefresh: () => void;
   };
-  let { session, switching, notice, onsession, onback, onrefresh }: Props = $props();
+  let { session, notice, onsession, onrefresh }: Props = $props();
 
   let other = $state(false);
   let busy = $state(false);
@@ -29,7 +26,7 @@
   let lists = $state.raw<TaskList[] | null>(null);
   let timer: ReturnType<typeof setInterval> | undefined;
 
-  const picking = $derived(session.stage === 'list' || (session.stage === 'board' && switching));
+  const picking = $derived(session.stage === 'list');
 
   function fail(error: unknown) {
     problem = explain(error);
@@ -127,9 +124,7 @@
   async function choose(list: TaskList) {
     busy = true;
     try {
-      const next = await setup.choose(list.href);
-      snapshot.clear();
-      onsession(next);
+      onsession(await setup.choose(list.href));
     } catch (error) {
       fail(error);
     } finally {
@@ -176,19 +171,15 @@
           {#each lists as list (list.href)}
             <li>
               <button onclick={() => choose(list)} disabled={busy}>
+                <span class="dot" style:--dot={list.color}></span>
                 <span>{list.name}</span>
-                {#if list.href === session.list}<small>{t('current')}</small>{/if}
               </button>
             </li>
           {/each}
         </ul>
       {/if}
       <div class="foot">
-        {#if switching}
-          <button class="link" onclick={onback}>{t('back')}</button>
-        {:else}
-          <button class="link" onclick={fetchLists}>{t('lookAgain')}</button>
-        {/if}
+        <button class="link" onclick={fetchLists}>{t('lookAgain')}</button>
         {#if !session.fixed}
           <button class="link" onclick={signOut}>{t('signOut')}</button>
         {/if}

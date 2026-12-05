@@ -1,52 +1,62 @@
 /**
- * The board as it was last loaded, kept in this browser so the next start
- * shows something at once.
+ * The board as it was last loaded, kept in this browser so the next start —
+ * and a switch to another list — shows something at once.
  *
  * It is a picture for start-up speed and nothing else: the server's list
  * stays the only truth. The page shows the picture, fetches the list, and
- * takes no input until the list has answered. It is kept per account and
- * list, and thrown away on sign-out and when the list is switched.
+ * takes no input until the list has answered. One picture is kept per list of
+ * the signed-in account; all of them are thrown away on sign-out, and when
+ * another account signs in.
  */
 
 import type { View } from './api';
 
 const KEY = 'davboard.snapshot';
 
-export type Identity = { server: string; user: string; list: string };
+export type Account = { server: string; user: string };
 
-type Stored = { for: string; view: View };
+type Stored = { for: string; views: Record<string, View> };
 
-const name = ({ server, user, list }: Identity) => [server, user, list].join('\n');
+const name = ({ server, user }: Account) => [server, user].join('\n');
+/** A list's path with or without its closing slash is the same list. */
+const key = (list: string) => list.replace(/\/+$/, '');
 
-/** What is stored, as text; exported for the tests. */
-export function pack(identity: Identity, view: View): string {
-  return JSON.stringify({ for: name(identity), view } satisfies Stored);
-}
-
-/** The view in `text` if it is this account's and looks like a view. */
-export function unpack(identity: Identity, text: string | null): View | null {
-  if (!text) return null;
+function read(account: Account, text: string | null): Stored {
+  const empty = { for: name(account), views: {} };
+  if (!text) return empty;
   try {
     const stored = JSON.parse(text) as Partial<Stored>;
-    const view = stored.view;
-    if (stored.for !== name(identity) || !view) return null;
-    return Array.isArray(view.cards) && Array.isArray(view.columns) ? view : null;
+    if (stored.for !== empty.for || typeof stored.views !== 'object' || !stored.views) return empty;
+    return { for: empty.for, views: stored.views };
   } catch {
-    return null;
+    return empty;
   }
 }
 
-export function save(identity: Identity, view: View) {
+/** What is stored once `view` is added to `text`, as text; exported for the tests. */
+export function pack(account: Account, view: View, text: string | null = null): string {
+  const stored = read(account, text);
+  stored.views[key(view.list)] = view;
+  return JSON.stringify(stored);
+}
+
+/** The picture of `list` in `text`, if it is this account's and looks like a view. */
+export function unpack(account: Account, list: string, text: string | null): View | null {
+  const view = read(account, text).views[key(list)];
+  return view && Array.isArray(view.cards) && Array.isArray(view.columns) ? view : null;
+}
+
+export function save(account: Account, view: View) {
   try {
-    localStorage.setItem(KEY, pack(identity, view));
+    localStorage.setItem(KEY, pack(account, view, localStorage.getItem(KEY)));
   } catch {
     // A full or missing storage only costs the quick start.
   }
 }
 
-export function load(identity: Identity): View | null {
+export function load(account: Account, list: string): View | null {
   try {
-    return unpack(identity, localStorage.getItem(KEY));
+    return unpack(account, list, localStorage.getItem(KEY));
   } catch {
     return null;
   }

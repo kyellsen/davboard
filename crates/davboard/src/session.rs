@@ -5,7 +5,7 @@
 //! missing. Everything in this module may block on the keyring; async callers
 //! run it on a blocking thread.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Mutex};
 
 use http::Uri;
 
@@ -63,22 +63,32 @@ pub struct Status {
 pub struct Session {
     pub config: Config,
     secrets: Secrets,
+    /// The list an account from the environment was switched to, for this
+    /// run: the environment names one list, and the demo has more.
+    switched: Mutex<Option<(String, String)>>,
 }
 
 impl Session {
     #[must_use]
     pub fn new(config: Config) -> Session {
         let secrets = Secrets::new(config.keyring);
-        Session { config, secrets }
+        Session {
+            config,
+            secrets,
+            switched: Mutex::new(None),
+        }
     }
 
     /// The account on this device, if anyone is signed in.
     pub fn account(&self) -> Result<Option<Account>, OpenError> {
         if let Some(fixed) = &self.config.fixed {
+            let switched = self.switched.lock().expect("no panic while held").clone();
+            let (list, list_name) = switched.unwrap_or_else(|| (fixed.list.clone(), String::new()));
             return Ok(Some(Account {
                 server: fixed.url.clone(),
                 user: fixed.user.clone(),
-                list: fixed.list.clone(),
+                list,
+                list_name,
                 ..Account::default()
             }));
         }
@@ -184,9 +194,15 @@ impl Session {
 
     /// Changes the stored account — its list, its settings directory.
     pub fn update(&self, change: impl FnOnce(&mut Account)) -> Result<Account, OpenError> {
-        self.changeable()?;
         let mut account = self.account()?.ok_or(OpenError::NotSignedIn)?;
         change(&mut account);
+        if self.config.fixed.is_some() {
+            // Nothing of such an account is stored; the list is switched for
+            // this run.
+            *self.switched.lock().expect("no panic while held") =
+                Some((account.list.clone(), account.list_name.clone()));
+            return Ok(account);
+        }
         account::save(&self.config.config_dir, &account)
             .map_err(|e| OpenError::Other(e.to_string()))?;
         Ok(account)

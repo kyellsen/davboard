@@ -1,8 +1,9 @@
 # davboard — Roadmap
 
-> **Status:** v0.2.0 — sign-in in the board, the keyring, the command line
-> and the new look are built and proven against test servers; nothing has
-> run against the Nextcloud yet.
+> **Status:** v0.3.0 — the lists in a sidebar, typing in the card, the open
+> add line, sorting and the phone layout are built and proven against test
+> servers; the checks against the real Nextcloud below have not been worked
+> through.
 
 ## Milestones
 
@@ -10,7 +11,8 @@
 | --- | --- | --- |
 | **v0.1.0** | **First usable board** — one list, columns from tags and titles, create, edit, complete, delete, drag and keyboard, conditional writes | Done, against the test server |
 | **v0.2.0** | **For people and agents** — sign-in through the Nextcloud's own page, the access in the system keyring, every operation as a JSON command, a skill for agents, German and English, the translucent look, a desktop launcher | Done, against the test servers |
-| **v0.2.x** | **Verified on the real list** — the checks below, each needing a person at the Nextcloud | Open |
+| **v0.3.0** | **Everyday use** — every list of the account in a sidebar, each with its own columns; a click types in a card, an open line adds the next one; each column sorts by hand, due date, title or last change, completed tasks below; Nextcloud's blue with more contrast, larger icons; a layout for a phone-sized window | Done, against the test servers |
+| **v0.3.x** | **Verified on the real list** — the checks below, each needing a person at the Nextcloud | Open |
 
 ## Not verified yet — needs a person and the Nextcloud
 
@@ -35,6 +37,10 @@ until someone runs them on the real account:
 - **Thunderbird:** the same two questions.
 - **A drag with a real mouse**, and the look on a real screen. The board was
   driven by keyboard and by scripted pointer events.
+- **Touch:** a drag with a finger, and the swipe between columns. The phone
+  layout was looked at in an emulated 375-pixel window only.
+- **The list colours of a Nextcloud.** Read from `calendar-color`; seen on
+  Radicale only.
 - **The keyring on GNOME, macOS and Windows.** Checked on KWallet only
   (ARCHITECTURE.md §7).
 
@@ -52,7 +58,18 @@ until someone runs them on the real account:
 - **Reading contacts and calendar events** through davboard: a card linked
   to a contact in the CardDAV address book, a calendar event made from a
   card.
-- **More than one list**, side by side. The menu switches between lists.
+- **The board on the phone.** The page fits a phone and can be added to its
+  home screen, but davboard serves it on `127.0.0.1` of the computer it runs
+  on. Reaching it from a phone needs the binary on a machine that is always
+  on, a listening address beyond the loopback one behind the same guards
+  (ARCHITECTURE.md §2), and a place for the app password where no desktop
+  keyring exists (§7) — a decision, not a detail.
+- **More than one list side by side**, and dragging a card onto another list
+  in the sidebar. Today the sidebar switches between lists.
+- **Open-task counts beside the lists** in the sidebar. They would cost one
+  request per list on every load.
+- **Subtasks, priority, a start date.** CalDAV has them (`RELATED-TO`,
+  `PRIORITY`, `DTSTART`); the board shows none.
 - **Offline use.** The board needs the server for every write.
 - **A browser test of the page.** Drag, keyboard and the sign-in views are
   covered by hand only (LOGBOOK.md, 2026-12-05); the API beneath them is

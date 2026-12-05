@@ -1,6 +1,6 @@
 [package]
 name = "davboard"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "A local kanban board that is a view and editor on one CalDAV task list"
 publish = false

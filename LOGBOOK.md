@@ -15,7 +15,7 @@ lanes from the server's view read `lanes` itself, through `positions(lanes)`,
 so Svelte ran it again on every step of a drag and reset the lanes under the
 drag library. Diagnosed in the browser console: `effect_update_depth_exceeded`
 and `each_key_duplicate` during a drag. Fixed by building into a local first
-(`rebuild` in `web/src/App.svelte`, with the comment that says why).
+(`rebuild`, today in `web/src/lib/Board.svelte`, with the comment that says why).
 
 **A keyboard drag (Space, arrows, Space) moved the card on the page and saved
 nothing.** `svelte-dnd-action` ends a keyboard drag with a `consider` event

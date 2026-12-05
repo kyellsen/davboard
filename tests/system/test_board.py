@@ -134,6 +134,40 @@ def test_the_board_serves_the_list_in_its_columns(board: Board) -> None:
     assert by_title["Seilprüfung dokumentieren"] is None
 
 
+def test_cards_carry_their_last_change_and_completed_ones_come_last(board: Board) -> None:
+    _, view = board.call("GET", "/api/board")
+
+    done = [card["completed"] for card in view["cards"]]
+    assert done == sorted(done)
+    assert all(card["modified"].endswith("Z") for card in view["cards"])
+
+
+def test_each_list_has_its_own_columns_and_switching_shows_the_other(board: Board) -> None:
+    other = f"/{testserver.USER}/home/"
+    board.caldav.make_list(other, "Home", "#2f9e6e")
+    for name, calendar in samples.calendars(date.today(), samples.PRIVATE_TASKS, "home"):
+        board.caldav.put(name, calendar, other)
+
+    assert board.call("GET", "/api/board")[1]["columns"] == COLUMNS
+    _, lists = board.call("GET", "/api/lists")
+    assert [(entry["name"], entry["color"]) for entry in lists["lists"]] == [
+        ("Home", "#2f9e6e"),
+        ("Tasks", testserver.LIST_COLOUR),
+    ]
+
+    status, state = board.call("PUT", "/api/list", {"href": other})
+    assert (status, state["list"], state["list_name"]) == (200, other, "Home")
+    _, view = board.call("GET", "/api/board")
+    assert (view["list"], view["columns"]) == (other, [])
+    assert len(view["cards"]) == len(samples.PRIVATE_TASKS)
+    _, view = board.call("PUT", "/api/columns", {"columns": ["HEUTE"]})
+    assert view["columns"] == ["HEUTE"]
+
+    board.call("PUT", "/api/list", {"href": testserver.LIST_PATH})
+    _, view = board.call("GET", "/api/board")
+    assert (view["list"], view["columns"]) == (testserver.LIST_PATH, COLUMNS)
+
+
 def test_a_write_reaches_the_server_and_a_stale_one_is_refused(board: Board) -> None:
     card = board.card("Seilprüfung dokumentieren")
     address = {"href": card["href"], "etag": card["etag"]}
@@ -209,7 +243,10 @@ def test_a_first_start_leads_from_sign_in_over_the_list_to_the_board(signed_out:
 
     status, lists = signed_out.call("GET", "/api/lists")
     assert status == 200
-    assert lists == {"chosen": "", "lists": [{"href": testserver.LIST_PATH, "name": "Tasks"}]}
+    assert lists == {
+        "chosen": "",
+        "lists": [{"href": testserver.LIST_PATH, "name": "Tasks", "color": testserver.LIST_COLOUR}],
+    }
     status, answer = signed_out.call("PUT", "/api/list", {"href": "/demo/elsewhere/"})
     assert status != 200
     status, state = signed_out.call("PUT", "/api/list", {"href": testserver.LIST_PATH})
