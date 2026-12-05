@@ -432,6 +432,14 @@ input[type='checkbox'] {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
 }
 
+/* A card in the hand lands in the lane it is let go over, wherever on it. */
+.lane:has(> .cards.drop-target):hover {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 3px var(--accent-soft),
+    var(--shadow-pane);
+}
+
 .lane.catch-all,
 .lane.add {
   background: color-mix(in srgb, var(--lane) 45%, transparent);

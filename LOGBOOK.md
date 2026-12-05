@@ -31,3 +31,24 @@ grep -n "TRIGGERS.DRAG_STOPPED" -B3 -A3 web/node_modules/svelte-dnd-action/dist/
 Both were found by driving the page by hand. `just check` and `just test` were
 green throughout: the API beneath the page is tested, the page is not
 (ROADMAP.md, "A browser test of the page").
+
+## 2026-12-06 — A card dropped on an empty column stayed where it was
+
+Kyell made a column, dragged two cards onto it, and they were gone from it:
+both stood in their old column again, at a new place, with only their order
+written. The drag library drops a card on a lane's stack of cards and
+nowhere else; let go anywhere beside a stack, the card ends in the last stack
+it crossed. Since v0.3.0 an empty lane's stack is 26 pixels high with the add
+line below it, so a drop on an empty lane almost always missed. Diagnosed
+from the list itself — `davboard cards --all` showed both cards in the old
+column with a fresh `modified` — and reproduced in the demo with scripted
+mouse events let go over the add line: the placeholder stayed in the origin
+lane. Fixed in `web/src/lib/Board.svelte` (`dropOnLane`): a card let go
+outside every stack goes to the end of the lane under the pointer. The
+trigger it hangs on:
+
+```bash
+grep -n "DROPPED_OUTSIDE_OF_ANY" web/node_modules/svelte-dnd-action/dist/index.mjs
+```
+
+No test holds this: the page has no browser tier (ROADMAP.md).

@@ -96,6 +96,8 @@
   let filterInput: HTMLInputElement;
   let columnInput = $state<HTMLInputElement>();
   let dragging = false;
+  /** Where the pointer last let go, to tell which lane a card was dropped on. */
+  let released = { x: 0, y: 0 };
   /** The server's view changed while a card was held; the lanes are rebuilt on the drop. */
   let stale = false;
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -387,7 +389,36 @@
     setLaneCards(index, event.detail.items);
     if (source === SOURCES.KEYBOARD || trigger === TRIGGERS.DROPPED_INTO_ANOTHER) return;
     dragging = false;
+    if (trigger === TRIGGERS.DROPPED_OUTSIDE_OF_ANY) dropOnLane(index, id);
     commitMove(id);
+  }
+
+  function letGo(event: MouseEvent | TouchEvent) {
+    const point = 'changedTouches' in event ? event.changedTouches[0] : event;
+    if (point) released = { x: point.clientX, y: point.clientY };
+  }
+
+  /**
+   * The library drops a card only on a lane's stack of cards and otherwise
+   * leaves it in the last stack it crossed. A lane is more than its stack —
+   * its header, its add line, and for an empty lane almost all of it — so a
+   * card let go anywhere on another lane goes to the end of that lane.
+   */
+  function dropOnLane(from: number, href: string) {
+    const under = document
+      .elementsFromPoint(released.x, released.y)
+      .map((element) => element.closest<HTMLElement>('[data-lane-index]'))
+      .find((lane) => lane !== null);
+    const to = under ? Number(under.dataset.laneIndex) : from;
+    const item = lanes[from]?.cards.find((c) => c.href === href);
+    if (to === from || !item || !lanes[to]) return;
+    lanes = lanes.map((lane, i) =>
+      i === from
+        ? { ...lane, cards: lane.cards.filter((c) => c.href !== href) }
+        : i === to
+          ? { ...lane, cards: [...lane.cards, item] }
+          : lane,
+    );
   }
 
   /** Moves the cursor's card one place up or down, or into the next lane. */
@@ -811,7 +842,12 @@
   const keys = (name: string) => (name.startsWith('keys') ? t(name as keyof Messages) : name);
 </script>
 
-<svelte:window onkeydowncapture={keydown} onclick={clickAway} />
+<svelte:window
+  onkeydowncapture={keydown}
+  onclick={clickAway}
+  onmouseupcapture={letGo}
+  ontouchendcapture={letGo}
+/>
 
 {#snippet entry(icon: IconName, text: string, key = '')}
   <Icon name={icon} /><span>{text}</span>{#if key}<kbd>{key}</kbd>{/if}
@@ -1067,7 +1103,7 @@
         <p class="empty">{pending > 0 || !synced ? t('loadingList') : t('loadFailed')}</p>
       {:else}
         {#if lanes[0]}
-          <section class="lane catch-all" class:current={cursor.lane === 0}>
+          <section class="lane catch-all" class:current={cursor.lane === 0} data-lane-index="0">
             {@render laneView(lanes[0], 0)}
           </section>
         {/if}
@@ -1090,6 +1126,7 @@
             <section
               class="lane"
               class:current={cursor.lane === i + 1}
+              data-lane-index={i + 1}
               animate:flip={{ duration: FLIP }}
             >
               {@render laneView(lane, i + 1)}
