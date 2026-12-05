@@ -478,7 +478,7 @@ button.more.right {
 }
 
 /* A card in the hand lands in the lane it is let go over, wherever on it. */
-.lane:has(> .cards.drop-target):hover {
+.lane:has(.cards.drop-target):hover {
   border-color: var(--accent);
   box-shadow:
     0 0 0 3px var(--accent-soft),
@@ -556,12 +556,26 @@ button.more.right {
   font-weight: 650;
 }
 
+/* Everything under the head scrolls as one: open cards, the add line and the
+   completed ones. Two scrolling stacks in one lane squeezed the open cards
+   to a sliver and cut them off once the completed ones were shown. */
+.lane-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--card-line) transparent;
+  scrollbar-width: thin;
+}
+
 .cards {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: 0.5rem;
   min-height: 1.6rem;
-  overflow-y: auto;
   padding: 0.4rem 0.6rem 0.3rem;
   border-radius: calc(var(--radius-pane) - 0.35rem);
   outline: none;
@@ -578,9 +592,7 @@ button.more.right {
 }
 
 .cards.done {
-  flex: 0 1 auto;
   min-height: 0;
-  max-height: 40%;
   padding-bottom: 0.7rem;
 }
 

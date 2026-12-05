@@ -451,7 +451,7 @@
   /** The wheel moves the board sideways where it has nothing to scroll up or down. */
   function wheel(event: WheelEvent) {
     if (!boardEl || boardEl.scrollWidth <= boardEl.clientWidth) return;
-    const stack = (event.target as HTMLElement).closest<HTMLElement>('.cards');
+    const stack = (event.target as HTMLElement).closest<HTMLElement>('.lane-body');
     const pan = wheelPan({
       deltaX: event.deltaX,
       deltaY: event.deltaY,
@@ -1040,83 +1040,85 @@
       </span>
     {/if}
   </header>
-  <div
-    class="cards"
-    data-lane={index}
-    aria-label={lane.column ?? t('noColumn')}
-    use:dndzone={{
-      items: lane.cards,
-      type: 'card',
-      flipDurationMs: FLIP,
-      zoneTabIndex: -1,
-      dragDisabled: !synced || typing !== null,
-      delayTouchStart: true,
-      dropTargetStyle: {},
-      dropTargetClasses: ['drop-target'],
-    }}
-    onconsider={(e) => cardsConsider(index, e)}
-    onfinalize={(e) => cardsFinalize(index, e)}
-  >
-    {#each lane.cards as card (card.id)}
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-      <article
-        class="card"
-        class:current={cursor.href === card.href}
-        class:ghost={isGhost(card.href)}
-        class:shadow={card[SHADOW_ITEM_MARKER_PROPERTY_NAME as keyof Item]}
-        data-href={card.href}
-        animate:flip={{ duration: FLIP }}
-        onclick={(e) => cardClick(e, card)}
-      >
-        {@render cardView(card)}
-      </article>
-    {/each}
-  </div>
-  <form
-    class="add-line"
-    onsubmit={(e) => {
-      e.preventDefault();
-      const input = e.currentTarget.elements.namedItem('title') as HTMLInputElement;
-      add(lane.column, input.value);
-      input.value = '';
-    }}
-  >
-    <Icon name="plus" />
-    <input
-      name="title"
-      data-add={index}
-      placeholder={t('addCard')}
-      aria-label={t('addCardIn', { column: lane.column ?? t('noColumn') })}
-      autocomplete="off"
-      enterkeyhint="done"
-      disabled={!synced}
-      onfocus={() => {
-        if (cursor.lane !== index) cursor = { lane: index, href: rows(lane)[0]?.href ?? null };
+  <div class="lane-body">
+    <div
+      class="cards"
+      data-lane={index}
+      aria-label={lane.column ?? t('noColumn')}
+      use:dndzone={{
+        items: lane.cards,
+        type: 'card',
+        flipDurationMs: FLIP,
+        zoneTabIndex: -1,
+        dragDisabled: !synced || typing !== null,
+        delayTouchStart: true,
+        dropTargetStyle: {},
+        dropTargetClasses: ['drop-target'],
       }}
-    />
-  </form>
-  {#if lane.done.length}
-    <button class="done-toggle" aria-expanded={doneShown(lane)} onclick={() => flipDone(lane)}>
-      <Icon name="chevron" />
-      <span>{t('completedCount', { n: lane.done.length })}</span>
-    </button>
-    {#if doneShown(lane)}
-      <div class="cards done" data-lane={index}>
-        {#each lane.done as card (card.id)}
-          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
-          <article
-            class="card"
-            class:current={cursor.href === card.href}
-            data-href={card.href}
-            tabindex="0"
-            onclick={(e) => cardClick(e, card)}
-          >
-            {@render cardView(card)}
-          </article>
-        {/each}
-      </div>
+      onconsider={(e) => cardsConsider(index, e)}
+      onfinalize={(e) => cardsFinalize(index, e)}
+    >
+      {#each lane.cards as card (card.id)}
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+        <article
+          class="card"
+          class:current={cursor.href === card.href}
+          class:ghost={isGhost(card.href)}
+          class:shadow={card[SHADOW_ITEM_MARKER_PROPERTY_NAME as keyof Item]}
+          data-href={card.href}
+          animate:flip={{ duration: FLIP }}
+          onclick={(e) => cardClick(e, card)}
+        >
+          {@render cardView(card)}
+        </article>
+      {/each}
+    </div>
+    <form
+      class="add-line"
+      onsubmit={(e) => {
+        e.preventDefault();
+        const input = e.currentTarget.elements.namedItem('title') as HTMLInputElement;
+        add(lane.column, input.value);
+        input.value = '';
+      }}
+    >
+      <Icon name="plus" />
+      <input
+        name="title"
+        data-add={index}
+        placeholder={t('addCard')}
+        aria-label={t('addCardIn', { column: lane.column ?? t('noColumn') })}
+        autocomplete="off"
+        enterkeyhint="done"
+        disabled={!synced}
+        onfocus={() => {
+          if (cursor.lane !== index) cursor = { lane: index, href: rows(lane)[0]?.href ?? null };
+        }}
+      />
+    </form>
+    {#if lane.done.length}
+      <button class="done-toggle" aria-expanded={doneShown(lane)} onclick={() => flipDone(lane)}>
+        <Icon name="chevron" />
+        <span>{t('completedCount', { n: lane.done.length })}</span>
+      </button>
+      {#if doneShown(lane)}
+        <div class="cards done" data-lane={index}>
+          {#each lane.done as card (card.id)}
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
+            <article
+              class="card"
+              class:current={cursor.href === card.href}
+              data-href={card.href}
+              tabindex="0"
+              onclick={(e) => cardClick(e, card)}
+            >
+              {@render cardView(card)}
+            </article>
+          {/each}
+        </div>
+      {/if}
     {/if}
-  {/if}
+  </div>
 {/snippet}
 
 <div class="shell" class:with-sidebar={sidebar}>
