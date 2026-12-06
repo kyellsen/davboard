@@ -117,6 +117,8 @@
   let released = { x: 0, y: 0 };
   /** The server's view changed while a card was held; the lanes are rebuilt on the drop. */
   let stale = false;
+  /** A pointer is pressed on the page: nothing moves under it until it lets go. */
+  let held = false;
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   /** Where each card stood when the lanes were last built from the server's view. */
   let baseline = new Map<string, string>();
@@ -162,14 +164,16 @@
   /** Builds the lanes from the board as shown; a drag in the page is overwritten. */
   function rebuild() {
     if (!view) return;
-    if (dragging) {
-      stale = true; // not under a card in the hand
+    // Built in a local first: reading `lanes` here would make the effect below
+    // run again on every step of a drag and undo it. Built before the guard,
+    // so that the effect keeps following the filter, the sorts and the
+    // language while it waits.
+    const built = buildLanes(view, filter, sorts, language.current);
+    if (dragging || held) {
+      stale = true; // not under a card in the hand, nor under a pressed pointer
       return;
     }
     stale = false;
-    // Built in a local first: reading `lanes` here would make the effect below
-    // run again on every step of a drag and undo it.
-    const built = buildLanes(view, filter, sorts, language.current);
     lanes = built;
     baseline = positions(built);
   }
@@ -281,7 +285,13 @@
     return done;
   }
 
-  const reload = () => run(api.load);
+  /** When the board last asked the server for the list. */
+  let loadedAt = 0;
+
+  const reload = () => {
+    loadedAt = Date.now();
+    return run(api.load);
+  };
 
   async function fetchLists() {
     try {
@@ -906,6 +916,45 @@
     void reload().then((ok) => ok && say(t('reloaded')));
   };
 
+  // ── Coming back to the board ───────────────────────────────────────────
+
+  /** How long after a load coming back to the board does not load again, in ms. */
+  const QUIET = 3000;
+
+  /**
+   * The window has the focus again, or the tab is visible again: the board
+   * reloads as `r` does, without saying so — but only when nothing is in
+   * progress and the last load is more than `QUIET` ago. No timer reloads a
+   * board that is just looked at: one that rebuilds under the pointer is a
+   * fault of its own.
+   */
+  function comeBack() {
+    if (document.visibilityState !== 'visible' || Date.now() - loadedAt < QUIET) return;
+    // A text field without a type is an add line, a column's name or the new
+    // column; the filter (search) and the stage rule (radio) lose nothing.
+    const field = document.activeElement?.matches('input:not([type]), textarea') ?? false;
+    const busy =
+      dragging ||
+      field ||
+      typing !== null ||
+      renaming !== null ||
+      details !== null ||
+      help ||
+      menu ||
+      sortMenu !== null ||
+      heading !== null ||
+      pending > 0;
+    if (busy) return;
+    void fetchLists();
+    void reload();
+  }
+
+  /** The pointer let go, or the window lost it: what arrived meanwhile is shown. */
+  function letGoOfPointer() {
+    held = false;
+    if (stale && !dragging) rebuild();
+  }
+
   /** Puts the caret into the add line of a lane. */
   function focusAdd(index: number) {
     document.querySelector<HTMLInputElement>(`[data-add="${index}"]`)?.focus();
@@ -1049,12 +1098,18 @@
 <svelte:window
   onkeydowncapture={keydown}
   onclick={clickAway}
+  onfocus={comeBack}
+  onblur={letGoOfPointer}
+  onpointerdowncapture={() => (held = true)}
+  onpointerupcapture={letGoOfPointer}
+  onpointercancelcapture={letGoOfPointer}
   onmouseupcapture={letGo}
   ontouchendcapture={letGo}
   onmousemove={track}
   ontouchmove={track}
   onresize={measure}
 />
+<svelte:document onvisibilitychange={comeBack} />
 
 {#snippet entry(icon: IconName, text: string, key = '')}
   <Icon name={icon} /><span>{text}</span>{#if key}<kbd>{key}</kbd>{/if}
@@ -1264,6 +1319,17 @@
         aria-label={t('filter')}
       />
     </label>
+    <button
+      class="icon-button"
+      onclick={() => {
+        reloadSaying();
+        refocus();
+      }}
+      title={t('reloadKey')}
+      aria-label={t('reload')}
+    >
+      <Icon name="reload" />
+    </button>
     <div class="menu-anchor">
       <button
         class="icon-button"
@@ -1279,9 +1345,6 @@
         <div class="menu glass" role="menu">
           <button role="menuitemcheckbox" aria-checked={showDone} onclick={() => pick(toggleDone)}>
             {@render entry('eye', t(showDone ? 'hideCompleted' : 'showCompleted'), 'd')}
-          </button>
-          <button role="menuitem" onclick={() => pick(reloadSaying)}>
-            {@render entry('reload', t('reload'), 'r')}
           </button>
           <button role="menuitem" onclick={() => pick(() => (theme = toggleTheme()))}>
             {@render entry(

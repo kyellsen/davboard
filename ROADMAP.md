@@ -122,6 +122,13 @@ planned.
   that is always on, a listening address behind the same guards
   (ARCHITECTURE.md §2) and a place for the app password without a desktop
   keyring (§7) — a decision, not a detail.
+- **Setting a list's colour from the board.** It would write the list's
+  `calendar-color` on the server, where every client sees it — the next
+  thing after the first release.
+- **Watching the server while the board is open.** The board reloads when
+  its window gets the focus back. CalDAV offers no subscription, and
+  polling is left out on purpose: a board that rebuilds itself under the
+  pointer is a new class of fault.
 - **Subtasks, priority, a start date.** CalDAV has them (`RELATED-TO`,
   `PRIORITY`, `DTSTART`); the board shows none.
 - **More than one list side by side**, a card dragged onto another list,
@@ -132,8 +139,8 @@ planned.
 - **Offline use, and a store of its own.** Not planned at all (VISION.md).
 - **Browser tests of the rest of the page.** The everyday gestures are
   driven in a headless Chromium (`tests/system/test_page.py`): dragging,
-  typing, adding, completing, a change made elsewhere, and the button that
-  opens the sidebar. Touch, the phone layout, the sign-in views, editing the
+  typing, adding, completing, a change made elsewhere, the button that
+  opens the sidebar, and the reload when the window gets the focus back. Touch, the phone layout, the sign-in views, editing the
   columns, the card's dialog, choosing a list in the sidebar, sorting and
   the filter are covered by hand only; the API beneath them is
   tested.

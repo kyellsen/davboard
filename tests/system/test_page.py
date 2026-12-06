@@ -20,6 +20,9 @@ from davboard import testserver
 
 # A fourth column that no sample task stands in.
 EMPTY = "ABNAHME"
+# How long after a load the page does not load again on getting the focus
+# back, in ms (`QUIET` in web/src/lib/Board.svelte), and a margin.
+QUIET = 3000 + 300
 
 pytestmark = [pytest.mark.system, pytest.mark.timeout(60)]
 
@@ -250,6 +253,61 @@ def test_the_checkbox_completes_a_card_and_it_leaves_the_open_ones(
     assert held(board)["Seilprüfung dokumentieren"]["STATUS"] == "COMPLETED"
     expect(open_cards).to_have_count(2)
     expect(card(page, "Seilprüfung dokumentieren")).to_be_hidden()
+
+
+def retitle_elsewhere(board: Board, title: str, new: str) -> None:
+    """Another device retitles the task: straight to Radicale, behind the page's back."""
+    href = board.card(title)["href"]
+    changed = (
+        board.caldav.request("GET", href).decode().replace(f"SUMMARY:{title}", f"SUMMARY:{new}")
+    )
+    board.caldav.request("PUT", href, changed, **{"Content-Type": "text/calendar"})
+
+
+def come_back(page: Page) -> None:
+    """The window gets the focus back and the tab is visible again.
+
+    Headless Chromium has no window to focus and keeps every tab visible —
+    `bring_to_front` fires neither event — so the two events the page
+    listens for are dispatched where a browser fires them.
+    """
+    page.evaluate(
+        "() => { document.dispatchEvent(new Event('visibilitychange'));"
+        " window.dispatchEvent(new FocusEvent('focus')); }"
+    )
+
+
+def test_the_board_reloads_when_its_window_gets_the_focus_back(page: Page, board: Board) -> None:
+    """It reloaded on `r` alone: a task changed on the phone stayed old on the screen."""
+    retitle_elsewhere(board, "Seilprüfung dokumentieren", "Seilprüfung am Freitag")
+    # Right after a load, coming back loads nothing.
+    page.wait_for_timeout(QUIET)
+
+    with answered(page, "GET", "/board"):
+        come_back(page)
+
+    expect(card(page, "Seilprüfung am Freitag")).to_be_visible()
+    expect(card(page, "Seilprüfung dokumentieren")).to_have_count(0)
+
+
+def test_coming_back_while_a_title_is_typed_keeps_it_and_loads_nothing(
+    page: Page, board: Board
+) -> None:
+    title = page.get_by_role("textbox", name="Title", exact=True)
+    retitle_elsewhere(board, "Seilprüfung dokumentieren", "Seilprüfung am Freitag")
+    card(page, "Seilprüfung dokumentieren").get_by_text("Seilprüfung dokumentieren").click()
+    page.keyboard.type(" und ablegen")
+    page.wait_for_timeout(QUIET)
+    loads: list[str] = []
+    page.on("request", lambda request: loads.append(request.url))
+
+    come_back(page)
+    # Time for a load to be sent, if one were.
+    page.wait_for_timeout(500)
+
+    assert loads == []
+    expect(title).to_have_value("Seilprüfung dokumentieren und ablegen")
+    expect(card(page, "Seilprüfung am Freitag")).to_have_count(0)
 
 
 def test_a_change_made_elsewhere_is_said_and_kept(page: Page, board: Board) -> None:

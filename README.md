@@ -107,10 +107,13 @@ it, and light and dark with it.
   but it is served by davboard on this computer and reaches no further
   (ROADMAP.md).
 
-The board talks to the server when it loads and when you change something.
-It opens at once on the picture of your last visit and fetches the current
-list behind it; what you change shows at once and is taken back if the
-server refuses. Press `r` to see what another device changed. If a task
+The board talks to the server when it loads, when you come back to it and
+when you change something. It opens at once on the picture of your last
+visit and fetches the current list behind it; what you change shows at once
+and is taken back if the server refuses. When its window or tab gets the
+focus again, the board loads what another device changed — unless you are
+in the middle of something: dragging, typing, a dialog or a menu open. `r`
+or the ↻ beside the filter loads it at any time. If a task
 changed elsewhere since the board loaded it, your change is refused, the
 board reloads and says so — nothing is overwritten.
 

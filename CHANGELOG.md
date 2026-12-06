@@ -30,6 +30,13 @@ was set, and 0.3.0 is still being added to. What is open is in
   that would change a task is on offer; `davboard lists` says
   `"read_only": true`, and a change is refused before the server is asked
   (exit 7, `read_only`).
+- The board reloads by itself when its window gets the focus back or its
+  tab is shown again — not while a card is dragged, a title or an add line
+  is typed in, a dialog or menu is open or a change is on its way, and not
+  within three seconds of the last load. It says nothing unless the load
+  fails. Nothing reloads a board that is just looked at.
+- Reload is a button in the header, beside the filter; it left the menu.
+  `r` still does it.
 
 ### Changed
 
