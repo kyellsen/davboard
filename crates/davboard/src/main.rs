@@ -7,7 +7,7 @@ use std::{
     net::Ipv4Addr,
     process::ExitCode,
     sync::Arc,
-    time::Duration,
+    time::{Duration, UNIX_EPOCH},
 };
 
 use clap::Parser;
@@ -61,34 +61,113 @@ fn failed(kind: &str, message: &str, code: u8) -> ExitCode {
 
 /// What the board's page carries and no other local service does
 /// (`web/index.html`).
-const PAGE_MARK: &str = "name=\"davboard-token\"";
+const TOKEN_META: &str = "davboard-token";
 
-/// Whether a board answers at `url`. A program that holds the port and says
-/// nothing must not hold up the start, so the wait is short.
-async fn board_answers(url: &str) -> bool {
-    let Ok(http) = net::client() else {
-        return false;
+/// The build of the binary that serves the page (`web/index.html`).
+const BUILD_META: &str = "davboard-build";
+
+/// How long a board asked to stop may take to free its port.
+const QUIT_WAIT: Duration = Duration::from_secs(5);
+
+/// The build this binary is: the length and modification time of the file it
+/// runs from, read once at the start. A rebuild or an update changes at least
+/// one of them. Empty when they cannot be read, and an empty build never makes
+/// a start replace a board (`port_taken`).
+fn build_identity() -> String {
+    let Ok(file) = env::current_exe().and_then(std::fs::metadata) else {
+        return String::new();
     };
-    let Ok(request) = http::Request::get(url).body(String::new()) else {
-        return false;
+    let Some(modified) = file
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+    else {
+        return String::new();
     };
+    format!("{:x}-{:x}", file.len(), modified.as_secs())
+}
+
+/// The content of the page's meta element `name`; `None` when it has none.
+fn meta(page: &str, name: &str) -> Option<String> {
+    let rest = page.split(&format!("name=\"{name}\" content=\"")).nth(1)?;
+    rest.split('"').next().map(str::to_owned)
+}
+
+/// One request to whatever holds the port; `None` when nothing answers. A
+/// program that holds the port and says nothing must not hold up the start,
+/// so the wait is short.
+async fn ask(request: http::request::Builder) -> Option<net::Reply> {
+    let http = net::client().ok()?;
+    let request = request.body(String::new()).ok()?;
     match tokio::time::timeout(Duration::from_secs(2), net::send(&http, request)).await {
-        Ok(Ok(reply)) => String::from_utf8_lossy(&reply.body).contains(PAGE_MARK),
-        _ => false,
+        Ok(Ok(reply)) => Some(reply),
+        _ => None,
     }
 }
 
-/// The port is taken. By a board, a second start means "show me the board":
-/// it opens the one that runs and is done. Anything else on the port is an
-/// error, and so is a board when no browser may be opened.
-async fn port_taken(config: &Config, error: &io::Error) -> Result<(), String> {
-    let url = format!("http://127.0.0.1:{}/", config.port);
-    if error.kind() != io::ErrorKind::AddrInUse || !board_answers(&url).await {
+/// The port is taken. Anything but a board on it is an error. A board of the
+/// same build means "show me the board": it is opened, and the start is done
+/// (an error when no browser may be opened). A board of another build is
+/// asked to stop, and the listener this start then gets is handed back: the
+/// board being started wins, whichever of the two is newer.
+///
+/// What the page says about its build decides:
+///
+/// - the same build as this one, or an empty one (`build_identity` could not
+///   read its file) on either side: the board that runs is shown;
+/// - another build: it is asked to stop with `POST /api/quit`;
+/// - no build element at all: a board from before there was one, which has no
+///   way to be asked either. It holds the port until it is ended by hand.
+async fn port_taken(
+    config: &Config,
+    build: &str,
+    error: &io::Error,
+) -> Result<Option<TcpListener>, String> {
+    let port = config.port;
+    let url = format!("http://127.0.0.1:{port}/");
+    let page = if error.kind() == io::ErrorKind::AddrInUse {
+        ask(http::Request::get(&url)).await
+    } else {
+        None
+    };
+    let page = page.map(|reply| String::from_utf8_lossy(&reply.body).into_owned());
+    let Some(token) = page.as_deref().and_then(|page| meta(page, TOKEN_META)) else {
         return Err(format!(
-            "cannot listen on 127.0.0.1:{} ({error}): another program holds the port — \
-             DAVBOARD_PORT picks another port",
-            config.port
+            "cannot listen on 127.0.0.1:{port} ({error}): another program holds the port — \
+             DAVBOARD_PORT picks another port"
         ));
+    };
+    let unstoppable = || {
+        format!(
+            "an older davboard holds port {port} and cannot be asked to stop — \
+             end it once by hand, then start davboard again"
+        )
+    };
+    match page.as_deref().and_then(|page| meta(page, BUILD_META)) {
+        None if !build.is_empty() => return Err(unstoppable()),
+        Some(theirs) if !build.is_empty() && !theirs.is_empty() && theirs != build => {
+            let quit =
+                http::Request::post(format!("{url}api/quit")).header(server::TOKEN_HEADER, token);
+            match ask(quit).await {
+                Some(reply) if reply.status == http::StatusCode::NO_CONTENT => {}
+                _ => return Err(unstoppable()),
+            }
+            let until = tokio::time::Instant::now() + QUIT_WAIT;
+            loop {
+                if let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+                    println!("davboard replaced the board of another build on {url}");
+                    return Ok(Some(listener));
+                }
+                if tokio::time::Instant::now() >= until {
+                    return Err(format!(
+                        "the davboard on port {port} was asked to stop and still holds it — \
+                         end it once by hand, then start davboard again"
+                    ));
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+        _ => {}
     }
     if !config.open_browser {
         return Err(format!("davboard already runs on {url}"));
@@ -97,26 +176,37 @@ async fn port_taken(config: &Config, error: &io::Error) -> Result<(), String> {
         format!("davboard already runs on {url}, but no browser could be opened ({e})")
     })?;
     println!("davboard already runs on {url} — opened it in the browser");
-    Ok(())
+    Ok(None)
 }
 
 async fn serve(config: Config) -> Result<(), String> {
+    let build = build_identity();
     let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, config.port)).await {
         Ok(listener) => listener,
-        Err(error) => return port_taken(&config, &error).await,
+        Err(error) => match port_taken(&config, &build, &error).await? {
+            Some(listener) => listener,
+            None => return Ok(()),
+        },
     };
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let open_browser = config.open_browser;
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    let app = App::new(Arc::new(Session::new(config)), token, port)?;
+    let app = App::new(Arc::new(Session::new(config)), token, build, port)?;
     let url = format!("http://127.0.0.1:{port}/");
     println!("davboard on {url} — Ctrl+C stops it");
     if open_browser && open::that_detached(&url).is_err() {
         eprintln!("could not open a browser — open {url} yourself");
     }
+    let stop = app.clone();
     axum::serve(listener, server::router(app))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                () = stop.quit_asked() => {
+                    // Not `println!`: whoever read the first line may be gone.
+                    let _ = writeln!(io::stdout(), "davboard on {url} was asked to stop");
+                }
+            }
         })
         .await
         .map_err(|e| e.to_string())

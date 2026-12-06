@@ -56,6 +56,11 @@ was set, and 0.3.0 is still being added to. What is open is in
   offered whatever their length, and a column of two letters can still be
   made by typing it.
 - The project is under the MIT licence.
+- A start that finds a board of another build on its port — the one that
+  ran before an update — asks it to stop and takes its place, instead of
+  opening the old one. A board of the same build is opened as before. A
+  board built before this was added cannot be asked: the start fails with
+  the line that it has to be ended once by hand, and opens nothing.
 
 ### Fixed
 

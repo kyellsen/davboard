@@ -77,8 +77,10 @@ nowhere else. Nothing in it is needed to use the board.
   one shell is a rule the other breaks.
 - **A board started to try something gets a port of its own**
   (`DAVBOARD_PORT`) **and is stopped when the trial is over.** **Why:** a
-  second start opens the board that holds the port, so one left on the
-  default port is what the application menu then shows — an old build.
+  start of another build replaces the board that holds the port, so a trial
+  build started on the default port ends the user's running board and takes
+  its place — the page they work in is gone, and the menu then shows the
+  trial.
 - **Test and demo data is invented**: names, places and notes made up, phone
   numbers from the range reserved for fiction (030 23125 000–999). Nothing is
   copied or adapted from a real list.

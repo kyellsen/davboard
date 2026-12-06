@@ -98,6 +98,24 @@ The token header is a custom one, so a cross-origin request needs a preflight
 the server never answers. The page gets a `Content-Security-Policy` of
 `default-src 'self'`.
 
+**A start replaces a board of another build** (`main.rs`, `port_taken`). The
+page carries, beside the token, the build of the binary that serves it: the
+length and modification time of its file, read once at its start — no hash,
+no version number. A start that finds its port taken reads the page. A board
+of the same build is opened in the browser, and the start is done. A board of
+another build is asked to stop with `POST /api/quit`, a route behind the same
+guards as every other; it answers, finishes what is under way and frees the
+port, and the new start serves on it. Which of the two is newer is not asked:
+the one being started wins. A build that cannot be read is empty, and an
+empty build on either side is treated as the same. A page with no build
+element is a board from before the route existed: the start fails with one
+line that says to end it by hand, the line `scripts/launch.sh` shows as a
+notification.
+**Why:** after an update the board that runs is the old build, and a start
+that only opened it kept the user on it until they found the process.
+A program on this machine that can read the page can stop the board — it
+could already do everything else with the token; a website still cannot.
+
 ## 3. Writes touch only the lines the board owns
 
 A task on the server carries more than the board shows: alarms with Apple's

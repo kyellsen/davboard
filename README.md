@@ -66,7 +66,10 @@ Keyring, the macOS Keychain, the Windows Credential Manager) — never in a
 file — so the next start goes straight to the board. *Sign out* in the
 settings menu forgets it on this computer and revokes it on the Nextcloud.
 Started while it already runs, davboard opens the running board in the
-browser.
+browser. After an update the board that runs is the old build: the new one
+asks it to stop, takes its port and opens itself instead. A board built before
+this was added cannot be asked: the start says so, and that board has to be
+ended once by hand.
 
 For a CalDAV server that is no Nextcloud, choose *Another CalDAV server* and
 enter its address, your user name and an app password you made for davboard.

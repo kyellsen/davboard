@@ -12,6 +12,11 @@
 //!   without a preflight this server never answers.
 //!
 //! Reads are guarded like writes: a task list is private too.
+//!
+//! The page also carries the build of the binary that serves it, and
+//! `POST /api/quit` ends the server: together they let a start of another
+//! build replace this one (`main.rs`). A program on this machine that can read
+//! the page can stop the board; a website cannot, for the reasons above.
 
 use std::{
     sync::{Arc, Mutex as Lock},
@@ -29,7 +34,7 @@ use axum::{
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard};
+use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard, Notify};
 
 use crate::{
     board::{Board, BoardError, NewCard, View},
@@ -47,6 +52,9 @@ pub const TOKEN_HEADER: &str = "x-davboard-token";
 
 /// What the page's token placeholder looks like before it is served.
 const TOKEN_PLACEHOLDER: &str = "__DAVBOARD_TOKEN__";
+
+/// What the page's build placeholder looks like before it is served.
+const BUILD_PLACEHOLDER: &str = "__DAVBOARD_BUILD__";
 
 /// How long a Nextcloud login may take; the server forgets it after that.
 const LOGIN_WINDOW: Duration = Duration::from_mins(20);
@@ -69,7 +77,12 @@ struct Pending {
 pub struct App {
     session: Arc<Session>,
     token: String,
+    /// The build of the binary that serves, as the page carries it; empty
+    /// when it could not be read.
+    build: String,
     port: u16,
+    /// Rung by `POST /api/quit`; the server stops once what runs is done.
+    quit: Notify,
     http: net::Client,
     /// The board on the chosen list; built on first use, dropped when the
     /// account or the list changes.
@@ -80,8 +93,14 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(session: Arc<Session>, token: String, port: u16) -> Result<Arc<App>, String> {
-        App::with_login_timing(session, token, port, LOGIN_WINDOW, LOGIN_POLL)
+    /// The app of one start: its token, the build that serves, its port.
+    pub fn new(
+        session: Arc<Session>,
+        token: String,
+        build: String,
+        port: u16,
+    ) -> Result<Arc<App>, String> {
+        App::made(session, token, build, port, (LOGIN_WINDOW, LOGIN_POLL))
     }
 
     /// An app that gives a Nextcloud login `window` and asks every `poll`:
@@ -93,15 +112,32 @@ impl App {
         window: Duration,
         poll: Duration,
     ) -> Result<Arc<App>, String> {
+        App::made(session, token, String::new(), port, (window, poll))
+    }
+
+    fn made(
+        session: Arc<Session>,
+        token: String,
+        build: String,
+        port: u16,
+        login_timing: (Duration, Duration),
+    ) -> Result<Arc<App>, String> {
         Ok(Arc::new(App {
             session,
             token,
+            build,
             port,
+            quit: Notify::new(),
             http: net::client()?,
             board: Mutex::new(None),
             pending: Lock::new(Pending::default()),
-            login_timing: (window, poll),
+            login_timing,
         }))
+    }
+
+    /// Returns once `POST /api/quit` was asked, at once if it was already.
+    pub async fn quit_asked(&self) {
+        self.quit.notified().await;
     }
 
     /// The two names a browser on this machine may call the server by.
@@ -154,6 +190,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/calendars", get(calendars))
         .route("/calendar", put(set_calendar))
         .route("/events", post(schedule).delete(unschedule))
+        .route("/quit", post(quit))
         .layer(middleware::from_fn_with_state(app.clone(), guard_api));
     Router::new()
         .nest("/api", api)
@@ -583,7 +620,16 @@ async fn unschedule(State(app): State<Arc<App>>, Json(event): Json<Delete>) -> A
     Ok(Json(board.unschedule(&event.href, &event.etag).await?))
 }
 
-/// Serves the embedded frontend; the page itself gets this start's token.
+/// Asks the server to stop. It answers first; requests under way are finished,
+/// and new connections are no longer taken.
+async fn quit(State(app): State<Arc<App>>) -> StatusCode {
+    // One stored permit: the server's wait sees it even if it began later.
+    app.quit.notify_one();
+    StatusCode::NO_CONTENT
+}
+
+/// Serves the embedded frontend; the page itself gets this start's token and
+/// the build that serves it.
 async fn asset(State(app): State<Arc<App>>, uri: Uri) -> Response {
     let path = match uri.path().trim_start_matches('/') {
         "" => "index.html",
@@ -596,6 +642,7 @@ async fn asset(State(app): State<Arc<App>>, uri: Uri) -> Response {
     let mut response = if path == "index.html" {
         String::from_utf8_lossy(&file.data)
             .replace(TOKEN_PLACEHOLDER, &app.token)
+            .replace(BUILD_PLACEHOLDER, &app.build)
             .into_response()
     } else {
         file.data.into_owned().into_response()
