@@ -61,6 +61,10 @@ nowhere else. Nothing in it is needed to use the board.
   `skills/davboard/SKILL.md` and a case in `tests/system/test_cli.py`.
   **Why:** agents work on the list through the command alone, and a rule in
   one shell is a rule the other breaks.
+- **A board started to try something gets a port of its own**
+  (`DAVBOARD_PORT`) **and is stopped when the trial is over.** **Why:** a
+  second start opens the board that holds the port, so one left on the
+  default port is what the application menu then shows — an old build.
 - **A colour, radius, blur, shadow or duration is a token** in
   `web/src/tokens.css`; a text the page shows is a key in
   `web/src/lib/messages.ts`, in both languages.

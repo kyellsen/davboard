@@ -27,7 +27,8 @@ name. Your browser opens the board, and on the first start it asks two things:
 That is all. The access is kept in the system's keyring (KWallet, GNOME
 Keyring, the macOS Keychain, the Windows Credential Manager) — never in a
 file — so the next start goes straight to the board. *Sign out* in the menu
-forgets it on this computer and revokes it on the Nextcloud.
+forgets it on this computer and revokes it on the Nextcloud. Started while it
+already runs, davboard opens the running board in the browser.
 
 For a CalDAV server that is no Nextcloud, choose *Another CalDAV server* and
 enter its address, your user name and an app password you made for davboard.

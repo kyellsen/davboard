@@ -7,12 +7,14 @@ use std::{
     net::Ipv4Addr,
     process::ExitCode,
     sync::Arc,
+    time::Duration,
 };
 
 use clap::Parser;
 use davboard::{
     cli::{self, Cli, Command},
     config::{self, Config},
+    net,
     server::{self, App},
     session::Session,
 };
@@ -57,16 +59,52 @@ fn failed(kind: &str, message: &str, code: u8) -> ExitCode {
     ExitCode::from(code)
 }
 
+/// What the board's page carries and no other local service does
+/// (`web/index.html`).
+const PAGE_MARK: &str = "name=\"davboard-token\"";
+
+/// Whether a board answers at `url`. A program that holds the port and says
+/// nothing must not hold up the start, so the wait is short.
+async fn board_answers(url: &str) -> bool {
+    let Ok(http) = net::client() else {
+        return false;
+    };
+    let Ok(request) = http::Request::get(url).body(String::new()) else {
+        return false;
+    };
+    match tokio::time::timeout(Duration::from_secs(2), net::send(&http, request)).await {
+        Ok(Ok(reply)) => String::from_utf8_lossy(&reply.body).contains(PAGE_MARK),
+        _ => false,
+    }
+}
+
+/// The port is taken. By a board, a second start means "show me the board":
+/// it opens the one that runs and is done. Anything else on the port is an
+/// error, and so is a board when no browser may be opened.
+async fn port_taken(config: &Config, error: &io::Error) -> Result<(), String> {
+    let url = format!("http://127.0.0.1:{}/", config.port);
+    if error.kind() != io::ErrorKind::AddrInUse || !board_answers(&url).await {
+        return Err(format!(
+            "cannot listen on 127.0.0.1:{} ({error}): another program holds the port — \
+             DAVBOARD_PORT picks another port",
+            config.port
+        ));
+    }
+    if !config.open_browser {
+        return Err(format!("davboard already runs on {url}"));
+    }
+    open::that_detached(&url).map_err(|e| {
+        format!("davboard already runs on {url}, but no browser could be opened ({e})")
+    })?;
+    println!("davboard already runs on {url} — opened it in the browser");
+    Ok(())
+}
+
 async fn serve(config: Config) -> Result<(), String> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.port))
-        .await
-        .map_err(|e| {
-            format!(
-                "cannot listen on 127.0.0.1:{} ({e}) — is the board already running? \
-                 DAVBOARD_PORT picks another port",
-                config.port
-            )
-        })?;
+    let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, config.port)).await {
+        Ok(listener) => listener,
+        Err(error) => return port_taken(&config, &error).await,
+    };
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let open_browser = config.open_browser;
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());

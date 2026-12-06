@@ -89,3 +89,24 @@ proxy:
 ```bash
 cargo test -p davboard --test caldav -- overview choosing one_run
 ```
+
+## 2026-12-06 — The menu entry opened nothing while a board was running
+
+Kyell clicked davboard in the application menu twice; each time the app
+seemed to open and was gone. An agent's test instance, started hours before
+and never stopped, held port 4777. The second start failed on the port and
+said so on standard error, which a menu start sends to the journal:
+
+```bash
+journalctl --user --since today | grep "cannot listen on 127.0.0.1"
+```
+
+A second start now asks the port whether a board answers there, and opens it
+in the browser instead of failing; only another program on the port is an
+error. The launcher passes the binary's last line on as a notification when
+the board cannot start and there is no terminal. The proof runs the binary
+twice on one port, with a browser that only writes down what it was asked:
+
+```bash
+cargo test -p davboard --test start
+```

@@ -37,4 +37,24 @@ if [ ! -x "$binary" ] || [ "$(cat "$stamp" 2>/dev/null || true)" != "$head" ]; t
     printf '%s\n' "$head" >"$stamp"
 fi
 
-exec "$binary" "$@"
+# From a terminal, and for every command (`davboard cards`, which an agent
+# runs without a terminal and whose failure is its JSON answer), the binary
+# takes over and speaks for itself.
+if [ -t 2 ] || [ "$#" -gt 0 ]; then
+    exec "$binary" "$@"
+fi
+
+# The board started from the application menu: what the binary says when it
+# cannot start lands in the journal, and the user sees an app that opens and
+# is gone. So its last line is passed on as a notification. Being stopped
+# (130, 143) is no failure.
+errors="$(mktemp)"
+trap 'rm -f "$errors"' EXIT
+status=0
+"$binary" 2> >(tee "$errors" >&2) || status=$?
+wait
+if [ "$status" -ne 0 ] && [ "$status" -ne 130 ] && [ "$status" -ne 143 ]; then
+    last="$(tail -n 1 "$errors")"
+    say "${last:-The board stopped with exit code $status.}"
+fi
+exit "$status"
