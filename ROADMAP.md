@@ -110,8 +110,12 @@ Open until someone runs them on a real account:
 - **Subtasks, priority, a start date.** CalDAV has them (`RELATED-TO`,
   `PRIORITY`, `DTSTART`); the board shows none.
 - **Offline use.** The board needs the server for every write.
-- **A browser test of the page.** Drag, keyboard and the sign-in views are
-  covered by hand only (LOGBOOK.md, 2026-12-05); the API beneath them is
+- **Browser tests of the rest of the page.** Six gestures are driven in a
+  headless Chromium (`tests/system/test_page.py`): a drag with the mouse, a
+  move with the keyboard, typing in a card, the add line, completing, and
+  an edit of a task that changed elsewhere. Touch, the phone layout, the
+  sign-in views, editing the columns, the card's dialog, the sidebar,
+  sorting and the filter are covered by hand only; the API beneath them is
   tested.
 
 Comparing tasks with quotations and invoices is not on this list: it belongs
