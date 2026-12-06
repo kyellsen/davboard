@@ -868,8 +868,19 @@ button.more.right {
     display: none;
   }
 
+  /* The list's name keeps its room, up to a limit; the filter gives way,
+     down to its icon. */
+  .bar .list {
+    flex-shrink: 0;
+    max-width: 40vw;
+  }
+
   .bar .filter {
     flex: 1 1 6rem;
+    min-width: var(--control);
+  }
+
+  .bar .filter input {
     min-width: 0;
   }
 
