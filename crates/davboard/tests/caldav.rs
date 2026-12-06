@@ -1396,6 +1396,52 @@ async fn choosing_a_list_asks_the_server_about_that_list_alone() {
     assert_eq!(session.account().unwrap().unwrap().list, shopping);
 }
 
+/// The list at `href` as the overview of the lists finds it now.
+async fn listed(session: &Arc<Session>, href: &str) -> davboard::dav::List {
+    let (_, lists) = setup::lists(session).await.unwrap();
+    lists
+        .into_iter()
+        .find(|list| list.href == href)
+        .unwrap_or_else(|| panic!("no list at {href}"))
+}
+
+#[tokio::test]
+async fn a_list_s_colour_is_written_in_one_request_and_read_back_through_the_overview() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    let task = server.put("a", "SUMMARY:Säge warten").await;
+    let before = server.held(&[&task]).await;
+    drop(server.board(&[]));
+    let session = proxy.session(&server);
+    let tasks = listed(&session, &server.list).await;
+    assert_eq!(tasks.color.as_deref(), Some("#0082c9"));
+    let board = session.board().unwrap();
+    proxy.requests();
+
+    board.set_colour(&tasks, " #2E7D32 ").await.unwrap();
+
+    assert_eq!(proxy.requests(), [format!("PROPPATCH {}", server.list)]);
+    // Read back, as every client reads it: the overview asks for it anyway.
+    assert_eq!(
+        listed(&session, &server.list).await.color.as_deref(),
+        Some("#2e7d32")
+    );
+    assert_eq!(proxy.requests().len(), 3);
+    // It is the list's property: no task is touched.
+    assert_eq!(proxy.puts(), Vec::<String>::new());
+    assert_eq!(server.held(&[&task]).await, before);
+
+    // What is no colour is refused before the server is asked.
+    for bad in ["2e7d32", "#2e7d3", "#2e7d32ff", "green", "#gggggg", ""] {
+        let refused = board.set_colour(&tasks, bad).await;
+        assert!(
+            matches!(&refused, Err(BoardError::Invalid(message)) if message.contains("#rrggbb")),
+            "{bad:?}: {refused:?}"
+        );
+    }
+    assert_eq!(proxy.requests(), Vec::<String>::new());
+}
+
 #[tokio::test]
 async fn one_run_talks_to_the_server_over_one_connection() {
     let server = Server::start();
@@ -2067,6 +2113,33 @@ async fn a_list_the_account_may_only_read_is_shown_and_never_written() {
         .unwrap();
     assert!(!view.read_only);
     assert_eq!(titles(&view, None), ["Kette schärfen"]);
+}
+
+#[tokio::test]
+async fn a_list_the_account_may_only_read_gets_no_colour() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    server.shared(&[("a", "SUMMARY:Säge warten")]).await;
+    drop(server.board(&[]));
+    let session = proxy.session(&server);
+    let shared = listed(&session, SHARED).await;
+    assert!(shared.read_only);
+    let board = session.board().unwrap();
+    proxy.requests();
+
+    // The overview said so: refused before any request.
+    let refused = board.set_colour(&shared, "#2e7d32").await;
+    assert!(matches!(refused, Err(BoardError::ReadOnly)), "{refused:?}");
+    assert_eq!(proxy.requests(), Vec::<String>::new());
+
+    // Where the server reported nothing, its own refusal is what is said.
+    let unsaid = davboard::dav::List {
+        read_only: false,
+        ..shared.clone()
+    };
+    let refused = board.set_colour(&unsaid, "#2e7d32").await;
+    assert!(matches!(refused, Err(BoardError::Denied)), "{refused:?}");
+    assert_eq!(listed(&session, SHARED).await.color, shared.color);
 }
 
 #[tokio::test]

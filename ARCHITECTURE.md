@@ -146,6 +146,17 @@ real server and compares every foreign line before and after.
 `libdav` does the transport — discovery, listing, `If-Match` and
 `If-None-Match` — and hands the calendar data through as text.
 
+**A list's colour is the one line of a list the board writes** (decided
+2026-12-06, `Board::set_colour`): Apple's `calendar-color`, as `#rrggbb`, in
+one `PROPPATCH` of that property alone, and only when the user picks a
+colour — on the page from the ten of `tokens.css`, on the command line
+any. The board keeps nothing about it; the colour is read back through the
+overview of the lists, which the page and the command load anyway. A list
+the overview marks as only to be read is refused before any request (§12).
+**Why:** the colour is the list's, and every client that shows list colours
+reads it there; a colour kept in `davboard.json` would be a second one the
+phone never sees.
+
 ## 4. A change that lost a race is refused
 
 The page sends the ETag it saw with every change. The board refuses a change

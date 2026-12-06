@@ -371,6 +371,31 @@ def test_a_list_the_account_may_only_read_is_marked_and_no_write_reaches_it(cli:
     assert cli.caldav.request("GET", f"{shared}{name}") == before
 
 
+def test_a_list_is_given_a_colour_and_one_it_may_only_read_is_not(cli: Cli) -> None:
+    shared, owner = testserver.SHARED_PATH, testserver.OWNER
+    cli.caldav.make_list(shared, "Shared", "#8a6d3b", user=owner)
+
+    assert cli.ok("lists", "color", "tasks", "#2E8540") == {
+        "chosen": True,
+        "href": testserver.LIST_PATH,
+        "name": "Tasks",
+        "color": "#2e8540",
+        "read_only": False,
+    }
+    colours = {listed["href"]: listed["color"] for listed in cli.ok("lists")}
+    assert colours == {testserver.LIST_PATH: "#2e8540", shared: "#8a6d3b"}
+
+    # The overview says the list is only to be read: refused before any write.
+    code, failure = cli.run("lists", "color", "Shared", "#d32f2f")
+    assert (code, failure["error"]) == (7, "read_only")
+    code, failure = cli.run("lists", "color", "Tasks", "green")
+    assert (code, failure["error"]) == (7, "invalid")
+    code, failure = cli.run("lists", "color", "Nirgends", "#d32f2f")
+    assert (code, failure["error"]) == (6, "not_found")
+    colours = {listed["href"]: listed["color"] for listed in cli.ok("lists")}
+    assert colours == {testserver.LIST_PATH: "#2e8540", shared: "#8a6d3b"}
+
+
 def test_each_kind_of_failure_has_its_exit_code(cli: Cli) -> None:
     card = cli.ok("cards", "--no-column")["cards"][0]
 

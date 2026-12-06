@@ -345,6 +345,15 @@
     refocus();
   }
 
+  /** Gives a list a colour on the server; the colour shown is the one the server answers with. */
+  async function colourList(list: TaskList, color: string) {
+    try {
+      lists = (await setup.colour(list.href, color)).lists;
+    } catch (error) {
+      say(explain(error), 'error');
+    }
+  }
+
   function toggleSidebar() {
     sidebar = !sidebar;
     if (wide.matches) prefs.keepSidebar(sidebar);
@@ -1373,7 +1382,14 @@
   {#if sidebar}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="scrim" onclick={toggleSidebar}></div>
-    <Sidebar {lists} current={shownList} currentName={listName} {who} onpick={switchList} />
+    <Sidebar
+      {lists}
+      current={shownList}
+      currentName={listName}
+      {who}
+      onpick={switchList}
+      oncolour={colourList}
+    />
   {/if}
   <div class="main">
     <!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->

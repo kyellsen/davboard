@@ -37,6 +37,10 @@ was set, and 0.3.0 is still being added to. What is open is in
   fails. Nothing reloads a board that is just looked at.
 - Reload is a button in the header, beside the filter; it left the menu.
   `r` still does it.
+- A list's colour is chosen on the board: the list's dot in the sidebar
+  opens ten colours, and `davboard lists color <name> '#rrggbb'` sets any.
+  It is written to the list's `calendar-color` on the server; a list the
+  account may only read offers none and is refused (exit 7, `read_only`).
 
 ### Changed
 

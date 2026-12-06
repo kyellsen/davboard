@@ -63,6 +63,10 @@ Open until someone runs them on a real account:
 - **The list colours of a Nextcloud.** Read from `calendar-color`; on the
   maintainer's Nextcloud one list of fourteen reports a colour, and whether
   the others have none or the board misses them is not looked into.
+- **Setting a list's colour on a Nextcloud.** The `PROPPATCH` of
+  `calendar-color` was written and read back on Radicale only; whether a
+  Nextcloud takes it, and whether its own apps show the new colour, is not
+  seen.
 - **The keyring on GNOME, macOS and Windows.** Checked on KWallet only
   (ARCHITECTURE.md §7).
 - **`CONTACT` through the other clients:** do Nextcloud Tasks, Apple
@@ -103,8 +107,7 @@ In this order; nothing else is built before it.
 
 ## Not built
 
-What limits the board today. Setting a list's colour comes after the first
-release; each of the others waits for someone who needs it.
+What limits the board today. Each item waits for someone who needs it.
 
 - **More ways to install.** A Flatpak manifest and a Homebrew formula are
   built with every release and published nowhere: there is no tap, Flathub
@@ -122,9 +125,6 @@ release; each of the others waits for someone who needs it.
   that is always on, a listening address behind the same guards
   (ARCHITECTURE.md §2) and a place for the app password without a desktop
   keyring (§7) — a decision, not a detail.
-- **Setting a list's colour from the board.** It would write the list's
-  `calendar-color` on the server, where every client sees it — the next
-  thing after the first release.
 - **Watching the server while the board is open.** The board reloads when
   its window gets the focus back. CalDAV offers no subscription, and
   polling is left out on purpose: a board that rebuilds itself under the
@@ -140,7 +140,8 @@ release; each of the others waits for someone who needs it.
 - **Browser tests of the rest of the page.** The everyday gestures are
   driven in a headless Chromium (`tests/system/test_page.py`): dragging,
   typing, adding, completing, a change made elsewhere, the button that
-  opens the sidebar, and the reload when the window gets the focus back. Touch, the phone layout, the sign-in views, editing the
+  opens the sidebar, the reload when the window gets the focus back, and a
+  list's colour. Touch, the phone layout, the sign-in views, editing the
   columns, the card's dialog, choosing a list in the sidebar, sorting and
   the filter are covered by hand only; the API beneath them is
   tested.

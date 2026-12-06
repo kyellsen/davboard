@@ -334,6 +334,46 @@ def test_a_change_made_elsewhere_is_said_and_kept(page: Page, board: Board) -> N
     assert board.caldav.request("GET", href) == foreign
 
 
+def colour_held(board: Board, path: str) -> str:
+    """The `calendar-color` the CalDAV server holds for a list, asked directly."""
+    asked = (
+        '<?xml version="1.0" encoding="utf-8"?><D:propfind xmlns:D="DAV:"'
+        ' xmlns:I="http://apple.com/ns/ical/"><D:prop><I:calendar-color/></D:prop></D:propfind>'
+    )
+    answer = board.caldav.request("PROPFIND", path, asked, Depth="0").decode()
+    found = re.search(r"calendar-color[^>]*>([^<]*)<", answer)
+    assert found, answer
+    return found.group(1)
+
+
+def test_a_list_s_colour_chosen_in_the_sidebar_is_the_list_s_on_the_server(
+    page: Page, board: Board
+) -> None:
+    assert colour_held(board, testserver.LIST_PATH) == testserver.LIST_COLOUR
+    dot = page.get_by_role("button", name="Colour of Tasks", exact=True)
+    colours = page.get_by_role("group", name="Colour of Tasks", exact=True)
+
+    dot.click()
+    expect(colours.get_by_role("button", name="Blue", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    # Esc closes the colours without choosing one, and the focus is back on the dot.
+    page.keyboard.press("Escape")
+    expect(colours).to_be_hidden()
+    expect(dot).to_be_focused()
+
+    dot.click()
+    with answered(page, "PUT", "/lists/color"):
+        colours.get_by_role("button", name="Green", exact=True).click()
+
+    assert colour_held(board, testserver.LIST_PATH) == "#2e8540"
+    expect(colours).to_be_hidden()
+    dot.click()
+    expect(colours.get_by_role("button", name="Green", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+
+
 def test_the_lists_button_stays_under_the_pointer(page: Page) -> None:
     """It moved with the bar when the lists closed: opening them again took a mouse move."""
     button = page.get_by_role("button", name="Lists", exact=True)

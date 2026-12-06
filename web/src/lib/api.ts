@@ -218,6 +218,9 @@ export const setup = {
   password: (server: string, user: string, password: string) =>
     call<State>('POST', '/login/password', { server, user, password }),
   lists: () => call<{ chosen: string; lists: TaskList[] }>('GET', '/lists'),
+  /** Gives a list a colour on the server; the answer is the lists as the server holds them then. */
+  colour: (href: string, color: string) =>
+    call<{ chosen: string; lists: TaskList[] }>('PUT', '/lists/color', { href, color }),
   choose: (href: string) => call<State>('PUT', '/list', { href }),
   signOut: () => call<State>('POST', '/logout'),
 };

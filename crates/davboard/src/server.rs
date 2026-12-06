@@ -142,6 +142,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/login/cancel", post(login_cancel))
         .route("/logout", post(logout))
         .route("/lists", get(lists))
+        .route("/lists/color", put(colour_list))
         .route("/list", put(choose_list))
         .route("/board", get(load))
         .route("/tasks", post(create).patch(edit).delete(delete))
@@ -347,6 +348,14 @@ struct Chosen {
     href: String,
 }
 
+/// The colour to give the task list at `href`, `#rrggbb`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Colour {
+    href: String,
+    color: String,
+}
+
 /// Where the session stands, and whether a Nextcloud login is waiting.
 async fn state(State(app): State<Arc<App>>) -> Json<Value> {
     Json(told(&app).await)
@@ -462,6 +471,24 @@ async fn lists(State(app): State<Arc<App>>) -> Told {
         })
         .collect();
     Ok(Json(json!({"chosen": account.list, "lists": lists})))
+}
+
+/// Gives a list a colour, and answers with the overview of the lists as the
+/// server holds it afterwards: the colour the page shows is read back.
+async fn colour_list(State(app): State<Arc<App>>, Json(body): Json<Colour>) -> Told {
+    let (_, found) = setup::lists(&app.session).await?;
+    let path = |href: &str| href.trim_end_matches('/').to_owned();
+    let list = found
+        .iter()
+        .find(|list| path(&list.href) == path(&body.href))
+        .ok_or_else(|| {
+            Failure::Invalid(format!(
+                "“{}” is none of the account's task lists",
+                body.href
+            ))
+        })?;
+    app.board().await?.set_colour(list, &body.color).await?;
+    lists(State(app)).await
 }
 
 async fn choose_list(State(app): State<Arc<App>>, Json(body): Json<Chosen>) -> Told {

@@ -87,6 +87,11 @@ are complete all the same.
 switches which one the commands work on — and the board, at its next start.
 Do not switch it without being asked: it is the user's board too.
 
+`davboard lists color <name> '#rrggbb'` gives a list its colour on the
+server, where every client that shows list colours reads it, and answers
+with the list as it is afterwards. Only when the user asks for it; a list
+with `"read_only": true` is refused (exit 7, `read_only`).
+
 A list with `"read_only": true` is shared with the account for reading:
 `cards` works, and every command that changes a task is refused (exit 7,
 `read_only`) before the server is asked. Say that the account may only read

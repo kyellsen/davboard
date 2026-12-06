@@ -21,7 +21,9 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
 use crate::{
+    account::Account,
     board::{Board, BoardError, Card, NewCard, View},
+    dav::List,
     event::NewEvent,
     login, net,
     session::{OpenError, Session, blocking},
@@ -58,8 +60,11 @@ pub enum Command {
     Login(Login),
     /// Sign out here and revoke the board's app password on a Nextcloud
     Logout,
-    /// List the account's task lists
-    Lists,
+    /// List the account's task lists, or give one a colour
+    Lists {
+        #[command(subcommand)]
+        change: Option<ListChange>,
+    },
     /// Choose the task list the board shows, or where its columns file is kept
     Use(Use),
     /// List the cards
@@ -108,6 +113,12 @@ pub enum Command {
     Schedule(Schedule),
     /// Delete an appointment made for a card, in the calendar, for every device
     Unschedule(Target),
+}
+
+#[derive(Subcommand)]
+pub enum ListChange {
+    /// Give a list a colour every app that shows list colours sees: its path or its name, and #rrggbb
+    Color { list: String, color: String },
 }
 
 #[derive(Args)]
@@ -365,21 +376,13 @@ pub async fn run(command: Command, session: &Arc<Session>) -> Done {
             let left_behind = setup::sign_out(session, &http).await?;
             Ok(json!({"signed_out": true, "left_behind": left_behind}))
         }
-        Command::Lists => {
+        Command::Lists { change: None } => {
             let (account, lists) = setup::lists(session).await?;
-            Ok(lists
-                .into_iter()
-                .map(|list| {
-                    json!({
-                        "chosen": list.href.trim_end_matches('/') == account.list.trim_end_matches('/'),
-                        "href": list.href,
-                        "name": list.name,
-                        "color": list.color,
-                        "read_only": list.read_only,
-                    })
-                })
-                .collect())
+            Ok(lists.iter().map(|list| listed(&account, list)).collect())
         }
+        Command::Lists {
+            change: Some(ListChange::Color { list, color }),
+        } => colour(session, &list, &color).await,
         Command::Use(arguments) => choose(arguments, session).await,
         // A search asks the address books and has no use for the task list.
         Command::Contacts(search) => {
@@ -408,13 +411,14 @@ impl Command {
     fn only_reads(&self) -> bool {
         match self {
             Command::Status
-            | Command::Lists
+            | Command::Lists { change: None }
             | Command::Cards(_)
             | Command::Contacts(_)
             | Command::Columns { change: None }
             | Command::StageRule { change: None }
             | Command::Calendars { change: None } => true,
             Command::Serve
+            | Command::Lists { change: Some(_) }
             | Command::Login(_)
             | Command::Logout
             | Command::Use(_)
@@ -512,20 +516,7 @@ async fn choose(arguments: Use, session: &Arc<Session>) -> Done {
     };
     if let Some(wanted) = &arguments.list {
         let (_, lists) = setup::lists(session).await?;
-        let path = |href: &str| href.trim_end_matches('/').to_owned();
-        let mut named = lists.iter().filter(|list| {
-            path(&list.href) == path(wanted) || list.name.to_lowercase() == wanted.to_lowercase()
-        });
-        let (Some(list), None) = (named.next(), named.next()) else {
-            let all: Vec<String> = lists
-                .iter()
-                .map(|list| format!("{} ({})", list.href, list.name))
-                .collect();
-            return Err(Failure::NotFound(format!(
-                "“{wanted}” names not exactly one task list; there are: {}",
-                all.join(", ")
-            )));
-        };
+        let list = named(&lists, wanted)?;
         stored()?;
         setup::choose(session, &list.href).await?;
     }
@@ -536,6 +527,55 @@ async fn choose(arguments: Use, session: &Arc<Session>) -> Done {
     }
     let session = session.clone();
     Ok(json!(blocking(move || session.status()).await))
+}
+
+/// A task list as `lists` prints it.
+fn listed(account: &Account, list: &List) -> Value {
+    json!({
+        "chosen": same_path(&list.href, &account.list),
+        "href": list.href,
+        "name": list.name,
+        "color": list.color,
+        "read_only": list.read_only,
+    })
+}
+
+fn same_path(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/') == b.trim_end_matches('/')
+}
+
+/// The one task list `wanted` names, by its path or its name.
+fn named<'a>(lists: &'a [List], wanted: &str) -> Result<&'a List, Failure> {
+    let mut named = lists.iter().filter(|list| {
+        same_path(&list.href, wanted) || list.name.to_lowercase() == wanted.to_lowercase()
+    });
+    let (Some(list), None) = (named.next(), named.next()) else {
+        let all: Vec<String> = lists
+            .iter()
+            .map(|list| format!("{} ({})", list.href, list.name))
+            .collect();
+        return Err(Failure::NotFound(format!(
+            "“{wanted}” names not exactly one task list; there are: {}",
+            all.join(", ")
+        )));
+    };
+    Ok(list)
+}
+
+/// Gives a list a colour and answers with the list as the server holds it
+/// afterwards, read back through the overview.
+async fn colour(session: &Arc<Session>, wanted: &str, colour: &str) -> Done {
+    let (_, lists) = setup::lists(session).await?;
+    let list = named(&lists, wanted)?;
+    let held = session.clone();
+    let board = blocking(move || held.board()).await?;
+    board.set_colour(list, colour).await?;
+    let (account, lists) = setup::lists(session).await?;
+    lists
+        .iter()
+        .find(|after| same_path(&after.href, &list.href))
+        .map(|after| listed(&account, after))
+        .ok_or_else(|| Failure::NotFound(format!("the list {} is gone", list.href)))
 }
 
 fn find<'a>(view: &'a View, target: &Target) -> Result<&'a Card, Failure> {

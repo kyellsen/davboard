@@ -10,8 +10,8 @@ use libdav::{
     caldav::{FindCalendarHomeSet, GetCalendarResources},
     carddav::{FindAddressBookHomeSet, FindAddressBooks},
     dav::{
-        Delete, FindCollections, FoundCollection, Propfind, PutResource, WebDavClient, WebDavError,
-        make_relative_url,
+        Delete, FindCollections, FoundCollection, Propfind, PutResource, SetProperty, WebDavClient,
+        WebDavError, make_relative_url,
     },
     names,
     requests::{DavRequest, ParseResponseError, xml_content_type_header},
@@ -439,6 +439,17 @@ impl Dav {
     pub async fn delete(&self, href: &str, etag: &str) -> Result<(), DavError> {
         let delete = Delete::new(href).with_etag(etag);
         self.write("deleting the task", self.client.request(delete))
+            .await?;
+        Ok(())
+    }
+
+    /// Writes the colour of the calendar at `href`, `#rrggbb`, into the
+    /// property every client that shows list colours reads (Apple's
+    /// `calendar-color`, as the listing asks for it). One `PROPPATCH`.
+    pub async fn set_colour(&self, href: &str, colour: &str) -> Result<(), DavError> {
+        let href = collection(href);
+        let set = SetProperty::new(&href, &names::CALENDAR_COLOUR, Some(colour));
+        self.write("setting the list's colour", self.client.request(set))
             .await?;
         Ok(())
     }

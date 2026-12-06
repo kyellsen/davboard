@@ -94,7 +94,9 @@ The board is in English or German, following your browser; the settings menu
   board shows it and changes nothing of it. Deleting it deletes every
   repetition.
 - **The sidebar** (the button left of the list's name) shows every task
-  list of the account, in the colours the Nextcloud gives them.
+  list of the account, in the colours the Nextcloud gives them. A click on
+  a list's dot offers ten colours; the one picked is the list's on the
+  server, where other clients that show list colours read it.
 - **A list shared with you for reading only carries a lock** in the sidebar.
   The board shows its cards and says in one line that the account may only
   read it; adding, typing, dragging, completing and deleting are off there,

@@ -478,6 +478,29 @@ impl Board {
         Ok(self.view(layout))
     }
 
+    // ── The colour of a list: a property every client shares ───────────
+
+    /// Writes the colour of a task list of the account, `#rrggbb`, as the
+    /// overview of the lists found it (`setup::lists`): a property of the
+    /// list on the server, not of a task, and nothing the board keeps. A
+    /// list the overview says the account may only read is refused before
+    /// any request. The caller reads the overview again to show the colour
+    /// the server holds now.
+    pub async fn set_colour(&self, list: &List, colour: &str) -> Result<()> {
+        let colour = colour.trim();
+        let hex = colour.strip_prefix('#').unwrap_or_default();
+        if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(BoardError::Invalid(format!(
+                "a colour is written #rrggbb, not “{colour}”"
+            )));
+        }
+        if list.read_only {
+            return Err(BoardError::ReadOnly);
+        }
+        let colour = format!("#{}", hex.to_ascii_lowercase());
+        Ok(self.dav.set_colour(&list.href, &colour).await?)
+    }
+
     // ── Contacts: read from the account's address books ────────────────
 
     /// The address of the contact at `href` as a task links it: with the

@@ -54,6 +54,22 @@
   --veil: light-dark(rgb(12 30 46 / 0.3), rgb(0 0 0 / 0.52));
   /* A list without a colour of its own shows the accent. */
   --dot: var(--accent);
+  /* The colours a list can be given on the board (Sidebar.svelte). Each is
+     one value: it is written to the server as it stands and every client
+     shows it so, in a light and in a dark look alike. Mid tones, each at
+     least 3:1 against the light and the dark sidebar. */
+  --palette-red: #d32f2f;
+  --palette-orange: #e0620d;
+  --palette-ochre: #b7860b;
+  --palette-green: #2e8540;
+  --palette-teal: #00897b;
+  --palette-blue: #0082c9;
+  --palette-indigo: #5468d4;
+  --palette-purple: #9c50c4;
+  --palette-pink: #d0408a;
+  --palette-brown: #8d6e63;
+  /* The mark on the colour a list has. */
+  --on-palette: #ffffff;
 
   /* ── Shape ──────────────────────────────────────────────────────────── */
   --radius-pane: 20px;
