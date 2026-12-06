@@ -132,3 +132,30 @@ complete a repeating task, and writes nothing to one with changed dates
 cargo test -p davboard --test caldav repeating
 cargo test -p davboard --lib several_vtodos
 ```
+
+## 2026-12-06 — A list shared for reading did not load, and a silent server held the board
+
+Found by the test audit before the first release, not on the real list, and
+reproduced against the code before anything was changed:
+
+- A board on a collection Radicale lets the account read and not write,
+  holding one task whose tags trail its title: `load` failed with `writing
+  the task: http request returned 403 Forbidden`. Bringing tags in line on
+  load swallowed a conflict and nothing else, so one refused write made the
+  whole list unreadable. A change there failed with the same sentence, under
+  "the server did not play along".
+- A stand-in that accepts the connection and never answers: `Dav::list` was
+  still waiting when the test gave up after three seconds. No CalDAV request
+  had a timeout; only the sign-in did.
+
+The board now asks what the account may do on a list and writes nothing
+where it may only read (ARCHITECTURE.md §12), a refused mirroring write
+leaves the load standing and is said once (§5), a 403 is said as one, and
+every request gives up after twenty seconds (§1). The proof:
+
+```bash
+cargo test -p davboard --test caldav only_read
+cargo test -p davboard --test caldav mirroring_write
+cargo test -p davboard --test caldav forbids
+cargo test -p davboard --test caldav never_answers
+```
