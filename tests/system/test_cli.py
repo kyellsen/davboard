@@ -309,6 +309,33 @@ def test_the_stage_rule_is_switched_from_the_command_line(cli: Cli) -> None:
     assert cli.ok("stage-rule")["stage_rule"] == "title"
 
 
+def test_a_repeating_task_is_marked_and_neither_ended_nor_rewritten(cli: Cli) -> None:
+    for name, calendar in samples.repeating(date(2027, 1, 30), "chore"):
+        cli.caldav.put(name, calendar)
+    cards = {card["title"]: card for card in cli.ok("cards")["cards"]}
+    weekly, moved = cards["Blumen gießen"], cards["Altpapier rausstellen"]
+    assert weekly["repeats"] and moved["repeats"]
+    assert not cards["Seilprüfung dokumentieren"]["repeats"]
+
+    # Completed here, the series would end; it is edited and moved like any card.
+    code, failure = cli.run("complete", weekly["uid"])
+    assert (code, failure["error"]) == (7, "repeating")
+    assert "tasks app" in failure["message"]
+    assert cli.ok("move", weekly["uid"], "--column", "TERMIN")["title"] == "TERMIN Blumen gießen"
+
+    # With a changed single date the board changes nothing of it — and can delete it.
+    before = cli.caldav.request("GET", moved["href"])
+    for command in (
+        ["complete", moved["uid"]],
+        ["edit", moved["uid"], "--title", "Altpapier"],
+        ["move", moved["uid"], "--column", "TERMIN"],
+    ):
+        code, failure = cli.run(*command)
+        assert (code, failure["error"]) == (7, "changed_dates"), command
+    assert cli.caldav.request("GET", moved["href"]) == before
+    assert cli.ok("delete", moved["uid"])["deleted"] == moved["uid"]
+
+
 def test_each_kind_of_failure_has_its_exit_code(cli: Cli) -> None:
     card = cli.ok("cards", "--no-column")["cards"][0]
 

@@ -37,3 +37,17 @@ def test_text_values_are_escaped() -> None:
         r"Ruft zurück\, Rückschnitt\; am Haus\nMorgen"
     )
     assert samples.escape("a\\b") == r"a\\b"
+
+
+@pytest.mark.unit
+def test_the_repeating_samples_are_a_series_and_a_series_with_a_changed_date() -> None:
+    weekly, moved = (text for _, text in samples.repeating(date(2027, 1, 30)))
+
+    assert weekly.count("BEGIN:VTODO") == 1
+    assert "RRULE:FREQ=WEEKLY" in weekly
+    # The changed date is a VTODO of its own, in front of the series, a week
+    # after the series starts and due a day later than the series would be.
+    assert moved.count("BEGIN:VTODO") == 2
+    assert moved.index("RECURRENCE-ID;VALUE=DATE:20270208") < moved.index("RRULE:FREQ=WEEKLY")
+    assert "DUE;VALUE=DATE:20270209" in moved
+    assert moved.count("UID:davboard-privat-moved") == 2

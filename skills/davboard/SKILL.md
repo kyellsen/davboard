@@ -60,7 +60,8 @@ davboard stage-rule               # where this list reads a card's column from: 
 ```
 
 A card: `uid` (its id for every other command), `title`, `note`, `due`
-(`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`, or null), `completed`, `tags`,
+(`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`, or null), `completed`, `repeats`
+(true for a repeating task, see "Repeating tasks"), `tags`,
 `contacts` (`name`, `href`), `column` (null: no column), `keyword` (always
 null under the `tags` rule),
 `modified` (the last change, UTC), `etag`. Cards come in the list's manual
@@ -101,6 +102,19 @@ Each answers with the card, or the columns, as it is afterwards. Take the
 Pass `--if-etag <etag>` to `edit`, `move`, `complete`, `reopen` or `delete`
 when the change rests on what you read a while ago: it is refused (exit 5)
 if the card changed since. Read again and decide again; nothing is merged.
+
+## Repeating tasks
+
+A card with `"repeats": true` is a repeating task; title, due date and tags
+are those of the series.
+
+- `complete` is refused (exit 7, `repeating`): completed here the whole
+  series would end. Tell the user to complete it in their tasks app, which
+  moves it to its next date. Do not work around it by other means.
+- Where single dates of it were changed in another app, `edit`, `move` and
+  `complete` are all refused (exit 7, `changed_dates`): the board changes
+  nothing of such a task. Say so; it is changed in the tasks app.
+- `delete` deletes every repetition. Say that when you ask.
 
 ## Contacts and appointments
 
@@ -190,6 +204,7 @@ It is the user's choice about their titles: change it only when asked.
 | 5 | `conflict` | changed elsewhere: read again |
 | 6 | `not_found` | no such card or column; the message lists the columns |
 | 7 | `invalid` | a rule refused it (a column of two words, an empty title); the message says which |
+| 7 | `repeating`, `changed_dates` | a repeating task: see "Repeating tasks". Report the message; do not retry |
 
 Never look for the password, in the keyring or anywhere else, and never
 call the CalDAV server yourself: every write must go through the command,

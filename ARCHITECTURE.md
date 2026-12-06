@@ -335,3 +335,36 @@ the event, `RELATED-TO:<the task's UID>`; the task is not written at all.
   of the phones show events, not tasks.
 
 Not verified on a Nextcloud: ROADMAP.md.
+
+## 11. A repeating task is shown, never ended and never rewritten
+
+A task repeats when its VTODO carries an `RRULE` or an `RDATE`. Where single
+dates of it were changed, the calendar object holds several VTODOs: the
+series, and one per changed date with a `RECURRENCE-ID`.
+
+- **What is shown is the series**: the VTODO without a `RECURRENCE-ID`, or
+  the first where every one carries one (`Item::component`). One calendar
+  object is one card, marked as repeating (`repeats`).
+  **Why:** the editor used to take the first VTODO it found, which in such an
+  object can be a changed date — the card showed one date's title, and an
+  edit rewrote that date instead of the task (LOGBOOK.md, 2026-12-06).
+- **Completing a repeating task is refused** (`BoardError::Repeating`), with
+  the sentence that the tasks app does it. **Why:** Tasks.org and Apple
+  Reminders complete one date by moving the series to its next one; what the
+  board can write is `STATUS:COMPLETED` on the series, which ends it for
+  them. Moving it on would need the next date, and computing that from an
+  `RRULE` is the work of a recurrence library the write path does not have
+  (§3). Reopening has no rule: it only takes back what another client wrote.
+- **A repeating task with changed single dates is not written at all**
+  (`BoardError::ChangedDates`, `Board::changeable`): no edit, no move, no
+  completion, no mirroring on load, no new number when its column is
+  renumbered, no new tag when its column is renamed. **Why:** the board
+  edits one VTODO, and which lines of the series a changed date repeats and
+  which it overrides is the other client's model. A title rewritten on the
+  series alone leaves the changed dates with the old one. Refusing costs a
+  sentence; guessing costs someone's data.
+- **Deleting stays possible** and deletes the calendar object, every date
+  with it; the page says so before it asks.
+- **One VTODO with an `RRULE` is edited and moved like any other**: those
+  writes touch the owned lines of the one VTODO, and the rule is a foreign
+  line that goes back byte for byte (§3).

@@ -224,6 +224,12 @@ impl IntoResponse for Failure {
             Failure::Board(BoardError::Invalid(message)) | Failure::Invalid(message) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "invalid", message)
             }
+            // A rule of its own kind: the page has the sentence in both languages.
+            Failure::Board(error @ (BoardError::Repeating | BoardError::ChangedDates)) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                error.kind(),
+                error.to_string(),
+            ),
             Failure::Board(BoardError::Server(message))
             | Failure::Open(OpenError::Other(message)) => {
                 (StatusCode::BAD_GATEWAY, "server", message)

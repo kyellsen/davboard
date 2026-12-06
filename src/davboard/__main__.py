@@ -55,6 +55,8 @@ def demo(command: list[str]) -> int:
         server.make_list(private, title, colour)
         for name, calendar in samples.calendars(today, samples.PRIVATE_TASKS, "davboard-privat"):
             server.put(name, calendar, private)
+        for name, calendar in samples.repeating(today):
+            server.put(name, calendar, private)
         environment = server.environment()
         settings = server.folder / "settings"
         settings.mkdir()

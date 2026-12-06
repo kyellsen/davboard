@@ -92,6 +92,14 @@ pub enum BoardError {
     /// The change breaks a rule; the message says which.
     #[error("{0}")]
     Invalid(String),
+    /// A repeating task was to be completed. The board would write the end
+    /// of the whole series; the task's own app completes one date.
+    #[error("A repeating task is completed in the tasks app, which moves it to its next date.")]
+    Repeating,
+    /// A repeating task whose single dates were changed was to be changed.
+    /// The board edits one VTODO, and this task is several.
+    #[error("This repeating task has changed single dates. Change it in the tasks app.")]
+    ChangedDates,
     /// The server or the settings file could not be reached.
     #[error("{0}")]
     Server(String),
@@ -115,6 +123,20 @@ impl From<task::Invalid> for BoardError {
 impl From<stage::MoveError> for BoardError {
     fn from(error: stage::MoveError) -> Self {
         BoardError::Invalid(error.to_string())
+    }
+}
+
+impl BoardError {
+    /// The name of this kind of failure, as both shells answer with it.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            BoardError::Conflict => "conflict",
+            BoardError::Invalid(_) => "invalid",
+            BoardError::Repeating => "repeating",
+            BoardError::ChangedDates => "changed_dates",
+            BoardError::Server(_) => "server",
+        }
     }
 }
 
@@ -239,7 +261,12 @@ impl Board {
     /// (under the `title` rule).
     pub async fn edit(&mut self, href: &str, etag: &str, changes: &Changes) -> Result<View> {
         let layout = self.layout()?;
-        let mut item = self.checked(href, etag)?;
+        let mut item = self.changeable(href, etag)?;
+        // Completed here, a repeating task would end as a whole: clients
+        // that complete one date move the series on instead.
+        if changes.completed == Some(true) && item.repeats() && !Task::read(&item).completed {
+            return Err(BoardError::Repeating);
+        }
         let now = task::now();
         // A contact named by its path on this server is linked by its
         // whole address, which is what the task carries.
@@ -279,7 +306,7 @@ impl Board {
             ),
             None => None,
         };
-        let mut item = self.checked(href, etag)?;
+        let mut item = self.changeable(href, etag)?;
         let task = Task::read(&item);
         // A move within the column is a new place in its order and nothing
         // else: title and tags are written only when the column changes.
@@ -312,7 +339,11 @@ impl Board {
             Placement::Renumber(mut values) => {
                 changes.sort = Some(values.remove(index));
                 for (card, sort) in others.iter().zip(values) {
-                    let mut other = self.checked(&card.href, &card.etag)?;
+                    // A card the board does not change keeps its number.
+                    let mut other = match self.changeable(&card.href, &card.etag) {
+                        Err(BoardError::ChangedDates) => continue,
+                        other => other?,
+                    };
                     let renumbered = Changes {
                         sort: Some(sort),
                         ..Changes::default()
@@ -383,7 +414,11 @@ impl Board {
             else {
                 continue;
             };
-            let mut item = self.checked(&card.href, &card.etag)?;
+            // A task the board does not change keeps the old name.
+            let mut item = match self.changeable(&card.href, &card.etag) {
+                Err(BoardError::ChangedDates) => continue,
+                item => item?,
+            };
             let changes = Changes {
                 title: renamed.title,
                 tags: Some(renamed.tags),
@@ -641,6 +676,17 @@ impl Board {
         Item::parse(&resource.data).map_err(|_| BoardError::Conflict)
     }
 
+    /// The item at `href` to change it. A repeating task whose single dates
+    /// were changed is refused: it is several VTODOs in one object, and the
+    /// board edits one.
+    fn changeable(&self, href: &str, etag: &str) -> Result<Item> {
+        let item = self.checked(href, etag)?;
+        if item.has_changed_dates() {
+            return Err(BoardError::ChangedDates);
+        }
+        Ok(item)
+    }
+
     /// Writes an item over the version last loaded and keeps what the server
     /// then holds.
     async fn write(&mut self, href: &str, item: &Item) -> Result<()> {
@@ -667,7 +713,11 @@ impl Board {
             let Ok(mut item) = Item::parse(&self.items[&href].data) else {
                 continue;
             };
-            if Task::read(&item).completed || !follow_title(&mut item, layout, &now)? {
+            // Not a completed task, and not one the board does not change.
+            if Task::read(&item).completed
+                || item.has_changed_dates()
+                || !follow_title(&mut item, layout, &now)?
+            {
                 continue;
             }
             match self.write(&href, &item).await {

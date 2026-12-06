@@ -399,7 +399,7 @@ async fn every_line_the_board_does_not_own_survives_its_writes() {
         note: Some("Neue Notiz, mit Komma; und Semikolon\nzweite Zeile".into()),
         due: Some("2026-12-24T07:30Z".into()),
         tags: Some(names(&["ANGEBOT", "Privat", "Eilt"])),
-        completed: Some(true),
+        completed: None,
         sort: Some(7),
         contacts: Some(vec![ContactRef {
             name: "Müller, Alex; Hof".into(),
@@ -408,7 +408,6 @@ async fn every_line_the_board_does_not_own_survives_its_writes() {
     };
     let view = board.edit(&href, &moved.etag, &changes).await.unwrap();
     let edited = card(&view, "ANGEBOT Müller Weide und Linde");
-    assert!(edited.task.completed);
     assert_eq!(edited.task.contacts, changes.contacts.clone().unwrap());
     assert_eq!(edited.task.due.as_deref(), Some("2026-12-24T07:30:00Z"));
     assert_eq!(
@@ -421,6 +420,25 @@ async fn every_line_the_board_does_not_own_survives_its_writes() {
     assert_eq!(foreign_lines(&after.data), foreign_lines(&before.data));
     // The start date was no copy of the due date, so it stayed.
     assert!(after.data.contains("DTSTART;VALUE=DATE:20261201"));
+
+    // Completing and reopening, on the same task without its rule: a
+    // repeating one is not completed here.
+    let once = RICH.replace("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO\n", "");
+    assert_ne!(once, RICH);
+    let href = server.put("once", &once).await;
+    let before = server.dav().fetch(&href).await.unwrap();
+    let mut view = board.load().await.unwrap();
+    for done in [true, false] {
+        let seen = card(&view, "ANFRAGE Müller Weide").clone();
+        let changes = Changes {
+            completed: Some(done),
+            ..Changes::default()
+        };
+        view = board.edit(&href, &seen.etag, &changes).await.unwrap();
+        assert_eq!(card(&view, "ANFRAGE Müller Weide").task.completed, done);
+        let after = server.dav().fetch(&href).await.unwrap();
+        assert_eq!(foreign_lines(&after.data), foreign_lines(&before.data));
+    }
 }
 
 #[tokio::test]
@@ -1495,4 +1513,184 @@ async fn a_calendar_that_went_away_leaves_the_board_with_its_cards_and_a_sentenc
     assert_eq!(titles(&view, Some("TERMIN")), ["TERMIN Thomsen Fichte"]);
     assert_eq!(view.problems.len(), 1, "{:?}", view.problems);
     assert!(view.problems[0].contains("appointments"));
+}
+
+// ── Repeating tasks: shown, and never ended or rewritten by the board ───────
+
+/// A weekly task whose date of 14 December another client moved: one
+/// calendar object with two VTODOs, the changed date first, then the series.
+/// The series' title names a stage its tags do not name yet, so a load under
+/// the title rule would want to write.
+const CHANGED_DATE: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//other client//EN\r\n\
+    BEGIN:VTODO\r\nUID:hecke\r\nDTSTAMP:20261201T080000Z\r\n\
+    RECURRENCE-ID:20261214T080000Z\r\nSUMMARY:Hecke schneiden (verschoben)\r\n\
+    DUE:20261215T080000Z\r\nX-FOREIGN;X-PARAM=abc:of the changed date\r\nEND:VTODO\r\n\
+    BEGIN:VTODO\r\nUID:hecke\r\nDTSTAMP:20261201T080000Z\r\nCREATED:20261201T080000Z\r\n\
+    SUMMARY:TERMIN Hecke schneiden\r\nDUE:20261207T080000Z\r\nCATEGORIES:Garten\r\n\
+    X-APPLE-SORT-ORDER:11\r\nRRULE:FREQ=WEEKLY\r\nX-FOREIGN:of the series\r\nEND:VTODO\r\n\
+    END:VCALENDAR\r\n";
+
+#[tokio::test]
+async fn completing_a_repeating_task_is_refused_and_its_series_goes_on() {
+    let server = Server::start();
+    let href = server
+        .put(
+            "giessen",
+            "SUMMARY:TERMIN Beete gießen\nCATEGORIES:TERMIN\nDUE:20261207T080000Z\n\
+             RRULE:FREQ=WEEKLY;BYDAY=MO\nX-FOREIGN:kept",
+        )
+        .await;
+    let plain = server.put("einmal", "SUMMARY:Säge warten").await;
+    let before = server.held(&[&href]).await.remove(0);
+    let mut board = server.board(&["TERMIN", "ERLEDIGT"]);
+    let view = board.load().await.unwrap();
+    let seen = card(&view, "TERMIN Beete gießen").clone();
+    assert!(seen.task.repeats);
+    assert!(!card(&view, "Säge warten").task.repeats);
+
+    // Completed here, the whole series would end.
+    let done = Changes {
+        completed: Some(true),
+        ..Changes::default()
+    };
+    let refused = board.edit(&href, &seen.etag, &done).await;
+    assert!(matches!(refused, Err(BoardError::Repeating)), "{refused:?}");
+    assert_eq!(server.held(&[&href]).await.remove(0), before);
+    // A task that does not repeat is completed as ever.
+    let once = card(&view, "Säge warten").clone();
+    let view = board.edit(&plain, &once.etag, &done).await.unwrap();
+    assert!(card(&view, "Säge warten").task.completed);
+
+    // One VTODO is edited and moved like any other, and its rule stays.
+    let changes = Changes {
+        title: Some("TERMIN Beete und Kübel gießen".into()),
+        due: Some("2026-12-14".into()),
+        ..Changes::default()
+    };
+    let view = board.edit(&href, &seen.etag, &changes).await.unwrap();
+    let edited = card(&view, "TERMIN Beete und Kübel gießen").clone();
+    let view = board
+        .move_card(&href, &edited.etag, Some("ERLEDIGT"), None)
+        .await
+        .unwrap();
+    let moved = card(&view, "ERLEDIGT Beete und Kübel gießen").clone();
+    assert!(moved.task.repeats && !moved.task.completed);
+    let after = server.held(&[&href]).await.remove(0);
+    assert_eq!(foreign_lines(&after), foreign_lines(&before));
+    assert!(after.contains("RRULE:FREQ=WEEKLY;BYDAY=MO"), "{after}");
+
+    // Completed by another client, it can be reopened here: no rule for that.
+    let theirs = server.dav().fetch(&href).await.unwrap();
+    let completed = theirs
+        .data
+        .replace("END:VTODO", "STATUS:COMPLETED\r\nEND:VTODO");
+    server
+        .dav()
+        .update(&href, &theirs.etag, &completed)
+        .await
+        .unwrap();
+    let view = board.load().await.unwrap();
+    let closed = card(&view, "ERLEDIGT Beete und Kübel gießen").clone();
+    assert!(closed.task.completed);
+    // Completing what is completed changes nothing and is no refusal.
+    board.edit(&href, &closed.etag, &done).await.unwrap();
+    let reopen = Changes {
+        completed: Some(false),
+        ..Changes::default()
+    };
+    let view = board.edit(&href, &closed.etag, &reopen).await.unwrap();
+    assert!(
+        !card(&view, "ERLEDIGT Beete und Kübel gießen")
+            .task
+            .completed
+    );
+}
+
+#[tokio::test]
+async fn a_repeating_task_with_changed_single_dates_is_shown_and_never_written() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    let href = format!("{}hecke.ics", server.list);
+    server.store(&href, CHANGED_DATE, "text/calendar").await;
+    let before = server.held(&[&href]).await.remove(0);
+    // Both VTODOs are there, with every line of each.
+    for line in [
+        "RECURRENCE-ID:20261214T080000Z",
+        "X-FOREIGN;X-PARAM=abc:of the changed date",
+        "X-FOREIGN:of the series",
+    ] {
+        assert!(before.contains(line), "{before}");
+    }
+    let first = server
+        .put(
+            "a",
+            "SUMMARY:TERMIN A\nCATEGORIES:TERMIN\nX-APPLE-SORT-ORDER:10",
+        )
+        .await;
+    let last = server
+        .put(
+            "c",
+            "SUMMARY:TERMIN C\nCATEGORIES:TERMIN\nX-APPLE-SORT-ORDER:12",
+        )
+        .await;
+    drop(server.board(&["TERMIN", "Garten"]));
+    let mut board = proxy.board(&server);
+
+    // What is shown is the series, and the load mirrors nothing into it.
+    let view = board.load().await.unwrap();
+    let seen = card(&view, "TERMIN Hecke schneiden").clone();
+    assert_eq!(seen.column.as_deref(), Some("TERMIN"));
+    assert_eq!(seen.task.tags, ["Garten"]);
+    assert_eq!(seen.task.due.as_deref(), Some("2026-12-07T08:00:00Z"));
+    assert!(seen.task.repeats);
+    assert_eq!(view.cards.len(), 3, "one card per calendar object");
+
+    // No edit, no move — within the column or out of it — and no completion.
+    let refused = |result: Result<View, BoardError>| {
+        assert!(
+            matches!(result, Err(BoardError::ChangedDates)),
+            "{result:?}"
+        );
+    };
+    let retitled = Changes {
+        title: Some("TERMIN Hecke und Buchs".into()),
+        ..Changes::default()
+    };
+    refused(board.edit(&href, &seen.etag, &retitled).await);
+    let done = Changes {
+        completed: Some(true),
+        ..Changes::default()
+    };
+    refused(board.edit(&href, &seen.etag, &done).await);
+    refused(
+        board
+            .move_card(&href, &seen.etag, Some("Garten"), None)
+            .await,
+    );
+    refused(
+        board
+            .move_card(&href, &seen.etag, Some("TERMIN"), Some(&first))
+            .await,
+    );
+    assert_eq!(proxy.puts(), Vec::<String>::new());
+
+    // A neighbour placed where no number is free renumbers the column, and
+    // passes this card by; so does a rename of its column.
+    let c = card(&view, "TERMIN C").clone();
+    board
+        .move_card(&last, &c.etag, Some("TERMIN"), Some(&href))
+        .await
+        .unwrap();
+    board.rename_column("TERMIN", "TERMINE").await.unwrap();
+    board.set_columns(&names(&["TERMINE"])).await.unwrap();
+    board.load().await.unwrap();
+    assert!(!proxy.puts().contains(&href));
+    assert_eq!(server.held(&[&href]).await.remove(0), before);
+
+    // Deleting stays possible, and takes the whole object: every date.
+    let view = board.load().await.unwrap();
+    let seen = card(&view, "TERMIN Hecke schneiden").clone();
+    let view = board.delete(&href, &seen.etag).await.unwrap();
+    assert_eq!(view.cards.len(), 2);
+    assert_eq!(get(&server, &href).await, None);
 }

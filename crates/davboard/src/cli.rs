@@ -314,20 +314,22 @@ impl Failure {
             Failure::Open(OpenError::Keyring(_)) => 4,
             Failure::Board(BoardError::Conflict) => 5,
             Failure::NotFound(_) => 6,
-            Failure::Board(BoardError::Invalid(_)) => 7,
+            Failure::Board(
+                BoardError::Invalid(_) | BoardError::Repeating | BoardError::ChangedDates,
+            ) => 7,
         }
     }
 
     #[must_use]
     pub fn kind(&self) -> &'static str {
-        match self.code() {
-            1 => "server",
-            2 => "usage",
-            3 => "setup",
-            4 => "keyring",
-            5 => "conflict",
-            6 => "not_found",
-            _ => "invalid",
+        match self {
+            // A refusal by a rule says which rule it was.
+            Failure::Board(error) => error.kind(),
+            Failure::Open(OpenError::Other(_)) => "server",
+            Failure::Usage(_) => "usage",
+            Failure::Open(OpenError::NotSignedIn | OpenError::NoList) => "setup",
+            Failure::Open(OpenError::Keyring(_)) => "keyring",
+            Failure::NotFound(_) => "not_found",
         }
     }
 

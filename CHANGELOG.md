@@ -34,6 +34,14 @@ was set, and 0.3.0 is still being added to. What is open is in
 
 ### Fixed
 
+- A repeating task is no longer ended by completing it on the board:
+  completing one is refused, with the sentence that the tasks app does it
+  and moves the task to its next date. The card carries a mark, `cards`
+  says `"repeats": true`, and deleting warns that every repetition goes.
+- A repeating task whose single dates were changed in another app shows its
+  series — it used to show whichever date stood first, and an edit rewrote
+  that date. The board now changes nothing of such a task; `edit`, `move`
+  and `complete` are refused (exit 7, `changed_dates`).
 - A card dropped anywhere on a lane lands in that lane; on an empty column it
   used to fall back into its old one.
 - Making a column out of a tag in use no longer takes that tag from cards in

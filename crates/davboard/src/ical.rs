@@ -1,5 +1,10 @@
-//! A line-preserving editor for the one VTODO in a calendar object — and,
-//! for an appointment the board made or reads, the one VEVENT.
+//! A line-preserving editor for the VTODO of a calendar object — and, for an
+//! appointment the board made or reads, the VEVENT.
+//!
+//! A repeating task whose single dates were changed is one object with
+//! several VTODOs: the series, and one per changed date, marked with a
+//! `RECURRENCE-ID`. What is read and written here is the series; the lines of
+//! the others are never touched.
 //!
 //! The board owns a handful of properties of a task and must leave every other
 //! line of the item as the last client wrote it. Both iCalendar crates that
@@ -57,7 +62,8 @@ impl Item {
         Item::read(text, "VTODO").ok_or(ParseError::NoTodo)
     }
 
-    /// Reads a calendar object as an appointment: its first VEVENT.
+    /// Reads a calendar object as an appointment: its VEVENT, of several the
+    /// series.
     pub fn parse_event(text: &str) -> Result<Item, ParseError> {
         Item::read(text, "VEVENT").ok_or(ParseError::NoEvent)
     }
@@ -112,21 +118,41 @@ impl Item {
         Item::parse_event(&text).expect("the skeleton holds a VEVENT")
     }
 
-    /// The index range of the first component of this item's kind: its
+    /// The index ranges of every component of this item's kind: each one's
     /// `BEGIN` line and its `END` line.
-    fn component(&self) -> Option<(usize, usize)> {
+    fn components(&self) -> Vec<(usize, usize)> {
         let is = |line: &Line, name: &str| {
             line.name == name && unfold(&line.raw)[name.len() + 1..].eq_ignore_ascii_case(self.kind)
         };
-        let begin = self.lines.iter().position(|l| is(l, "BEGIN"))?;
-        let end = begin + self.lines[begin..].iter().position(|l| is(l, "END"))?;
-        Some((begin, end))
+        let mut found = Vec::new();
+        let mut begin = None;
+        for (index, line) in self.lines.iter().enumerate() {
+            match begin {
+                None if is(line, "BEGIN") => begin = Some(index),
+                Some(start) if is(line, "END") => {
+                    found.push((start, index));
+                    begin = None;
+                }
+                _ => {}
+            }
+        }
+        found
     }
 
-    /// The indices of the VTODO's own lines called `name`, nested components
-    /// (a VALARM) left out.
-    fn own(&self, name: &str) -> Vec<usize> {
-        let (begin, end) = self.component().expect("checked in parse");
+    /// The component the properties are read from and written to. Of
+    /// several it is the series: the one without a `RECURRENCE-ID`, or the
+    /// first where every one carries one.
+    fn component(&self) -> Option<(usize, usize)> {
+        let all = self.components();
+        all.iter()
+            .copied()
+            .find(|&range| self.own_in(range, "RECURRENCE-ID").is_empty())
+            .or_else(|| all.first().copied())
+    }
+
+    /// The indices of the lines called `name` that are the component's own
+    /// between `begin` and `end`, nested components (a VALARM) left out.
+    fn own_in(&self, (begin, end): (usize, usize), name: &str) -> Vec<usize> {
         let mut depth = 0usize;
         let mut found = Vec::new();
         for (index, line) in self.lines.iter().enumerate().take(end).skip(begin + 1) {
@@ -138,6 +164,25 @@ impl Item {
             }
         }
         found
+    }
+
+    /// The indices of the VTODO's own lines called `name`.
+    fn own(&self, name: &str) -> Vec<usize> {
+        self.own_in(self.component().expect("checked in parse"), name)
+    }
+
+    /// Whether the task repeats: its series carries an `RRULE` or an
+    /// `RDATE`, or single dates of it stand beside it.
+    #[must_use]
+    pub fn repeats(&self) -> bool {
+        !self.own("RRULE").is_empty() || !self.own("RDATE").is_empty() || self.has_changed_dates()
+    }
+
+    /// Whether the object holds more than one component of its kind: a
+    /// series and the single dates of it that another client changed.
+    #[must_use]
+    pub fn has_changed_dates(&self) -> bool {
+        self.components().len() > 1
     }
 
     /// Every value of the property `name` in the VTODO, unfolded.
@@ -569,6 +614,75 @@ mod tests {
         assert_eq!(item.all("CONTACT"), Vec::<String>::new());
         item.set_all("CONTACT", &[jo]);
         assert_eq!(item.all("CONTACT").len(), 1);
+    }
+
+    /// A weekly task whose date of 14 December another client moved: the
+    /// changed date stands first, as a VTODO of its own, then the series.
+    const CHANGED_DATE: &str = "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//other client//EN\n\
+        BEGIN:VTODO\nUID:1\nRECURRENCE-ID:20261214T080000Z\nSUMMARY:Hecke schneiden (verschoben)\n\
+        DUE:20261215T080000Z\nX-FOREIGN;X-P=1:of the changed date\n\
+        BEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:Reminder\nTRIGGER:-PT1H\nEND:VALARM\nEND:VTODO\n\
+        BEGIN:VTODO\nUID:1\nSUMMARY:Hecke schneiden\nDUE:20261207T080000Z\nRRULE:FREQ=WEEKLY\n\
+        X-FOREIGN:of the series\nEND:VTODO\nEND:VCALENDAR\n";
+
+    #[test]
+    fn of_several_vtodos_the_series_is_read_and_written_and_the_others_stay() {
+        let source = crlf(CHANGED_DATE);
+        let mut item = Item::parse(&source).unwrap();
+        assert_eq!(item.first("SUMMARY").unwrap().1, "Hecke schneiden");
+        assert_eq!(item.first("DUE").unwrap().1, "20261207T080000Z");
+        assert_eq!(item.first("RECURRENCE-ID"), None);
+        assert!(item.repeats() && item.has_changed_dates());
+
+        item.set("SUMMARY", "", "Hecke und Buchs schneiden");
+        item.set("CATEGORIES", "", "Garten");
+        item.remove("DUE");
+        let written = item.to_string();
+        // The changed date's VTODO, alarm included, is as it was, byte for byte.
+        let (changed, series) = source.split_at(source.find("END:VTODO\r\n").unwrap());
+        assert!(written.starts_with(changed), "{written}");
+        assert!(written.contains("SUMMARY:Hecke schneiden (verschoben)\r\nDUE:20261215T080000Z"));
+        let written_series = &written[changed.len()..];
+        assert_eq!(
+            written_series,
+            series
+                .replace(
+                    "SUMMARY:Hecke schneiden",
+                    "SUMMARY:Hecke und Buchs schneiden"
+                )
+                .replace("DUE:20261207T080000Z\r\n", "")
+                .replace(
+                    "X-FOREIGN:of the series",
+                    "X-FOREIGN:of the series\r\nCATEGORIES:Garten"
+                )
+        );
+    }
+
+    #[test]
+    fn where_every_vtodo_is_a_changed_date_the_first_is_read() {
+        let source = "BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:1\nRECURRENCE-ID:20261214T080000Z\n\
+                      SUMMARY:first\nEND:VTODO\nBEGIN:VTODO\nUID:1\n\
+                      RECURRENCE-ID:20261221T080000Z\nSUMMARY:second\nEND:VTODO\nEND:VCALENDAR\n";
+        let item = Item::parse(source).unwrap();
+        assert_eq!(item.first("SUMMARY").unwrap().1, "first");
+        assert!(item.repeats() && item.has_changed_dates());
+    }
+
+    #[test]
+    fn a_task_repeats_by_its_rule_its_dates_or_its_changed_dates() {
+        let todo = |body: &str| {
+            Item::parse(&format!(
+                "BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:1\n{body}\nEND:VTODO\nEND:VCALENDAR\n"
+            ))
+            .unwrap()
+        };
+        assert!(todo("RRULE:FREQ=WEEKLY").repeats());
+        assert!(todo("RDATE:20261214T080000Z,20261221T080000Z").repeats());
+        assert!(!todo("RRULE:FREQ=WEEKLY").has_changed_dates());
+        // An alarm's own repeat is not the task's.
+        let alarm = todo("BEGIN:VALARM\nREPEAT:2\nRRULE:FREQ=DAILY\nEND:VALARM");
+        assert!(!alarm.repeats() && !alarm.has_changed_dates());
+        assert!(!Item::parse(&crlf(APPLE)).unwrap().has_changed_dates());
     }
 
     #[test]

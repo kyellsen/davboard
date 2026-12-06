@@ -38,6 +38,10 @@ pub struct Task {
     /// for a wall-clock time without a zone the machine knows.
     pub due: Option<String>,
     pub completed: bool,
+    /// The task repeats: it carries a rule or dates of its own for that, or
+    /// single dates of it were changed. The board shows its series and
+    /// never completes it (`BoardError::Repeating`).
+    pub repeats: bool,
     pub tags: Vec<String>,
     /// The people the task is about, in the order they were linked.
     pub contacts: Vec<ContactRef>,
@@ -101,6 +105,7 @@ impl Task {
                 .first("DUE")
                 .and_then(|(params, value)| read_due(&params, &value)),
             completed: status.as_deref() == Some("COMPLETED") || item.first("COMPLETED").is_some(),
+            repeats: item.repeats(),
             tags,
             contacts: item
                 .all("CONTACT")
@@ -353,6 +358,9 @@ mod tests {
         assert_eq!(task.tags, ["ANGEBOT", "Privat"]);
         assert_eq!(task.sort, 786_528_900);
         assert!(!task.completed);
+        // The Apple item carries an RRULE.
+        assert!(task.repeats);
+        assert!(!Task::read(&todo("UID:1")).repeats);
         // 09:00 in Berlin in December is 08:00 UTC.
         assert_eq!(task.due.as_deref(), Some("2026-12-10T08:00:00Z"));
     }

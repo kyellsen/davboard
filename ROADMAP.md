@@ -92,6 +92,11 @@ Open until someone runs them on a real account:
   languages; the reason a rule refused something comes from the binary in
   English, inside a translated sentence. Translating it needs message codes
   between binary and page.
+- **Changing or completing a repeating task on the board.** A repeating
+  task is shown and marked; completing it is refused, and one whose single
+  dates were changed is not changed at all (ARCHITECTURE.md §11). Completing
+  one date needs the next date computed from the rule, and editing a series
+  with changed dates needs a model of what each date overrides.
 - **Moving or renaming an appointment on the board.** Today it is made and
   deleted there and changed in the calendar (ARCHITECTURE.md §10).
 - **From a mail to a task.** Today the bridge is a `mid:` link pasted into

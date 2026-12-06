@@ -110,3 +110,25 @@ twice on one port, with a browser that only writes down what it was asked:
 ```bash
 cargo test -p davboard --test start
 ```
+
+## 2026-12-06 — Completing a repeating task ended it, and an edit could hit one changed date
+
+Found by reading `ical.rs` before the first release, not on the real list:
+the editor worked on the first VTODO of a calendar object, and
+`RECURRENCE-ID` appeared nowhere in the code. A repeating task whose single
+dates were changed is several VTODOs in one object, so the card showed the
+title of whichever stood first, and an edit rewrote that one date. And
+completing any task with an `RRULE` wrote `STATUS:COMPLETED` on the series,
+which ends it for clients that complete one date by moving the task on.
+
+Both were reproduced against Radicale before anything was changed: an object
+with the changed date in front showed as "Hecke schneiden (verschoben)"
+instead of its series, and a weekly task answered `completed: true` with the
+status stored on the server. The board now reads the series, refuses to
+complete a repeating task, and writes nothing to one with changed dates
+(ARCHITECTURE.md §11). The proof:
+
+```bash
+cargo test -p davboard --test caldav repeating
+cargo test -p davboard --lib several_vtodos
+```

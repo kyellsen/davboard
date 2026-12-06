@@ -201,3 +201,47 @@ def calendars(
         lines += ["END:VTODO", "END:VCALENDAR", ""]
         items.append((f"{uid}.ics", "\r\n".join(lines)))
     return items
+
+
+def repeating(today: date, prefix: str = "davboard-privat") -> list[tuple[str, str]]:
+    """Two repeating tasks as ``(file name, calendar object)``.
+
+    The first is one weekly task. The second is a weekly task whose next date
+    another client moved by a day: one calendar object with two VTODOs, the
+    changed date and the series — the kind the board shows and never writes.
+    """
+    head = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//davboard//demo//EN"]
+    start = today + timedelta(days=2)
+
+    def todo(uid: str, title: str, *more: str) -> list[str]:
+        return [
+            "BEGIN:VTODO",
+            f"UID:{uid}",
+            f"CREATED:{CREATED}",
+            f"DTSTAMP:{CREATED}",
+            f"SUMMARY:{escape(title)}",
+            *more,
+            "END:VTODO",
+        ]
+
+    def dates(first: date, due: date) -> list[str]:
+        return [f"DTSTART;VALUE=DATE:{first:%Y%m%d}", f"DUE;VALUE=DATE:{due:%Y%m%d}"]
+
+    weekly, moved = f"{prefix}-weekly", f"{prefix}-moved"
+    next_week = start + timedelta(days=7)
+    objects = {
+        weekly: todo(weekly, "Blumen gießen", *dates(start, start), "RRULE:FREQ=WEEKLY"),
+        moved: [
+            *todo(
+                moved,
+                "Altpapier rausstellen (verschoben)",
+                f"RECURRENCE-ID;VALUE=DATE:{next_week:%Y%m%d}",
+                *dates(next_week + timedelta(days=1), next_week + timedelta(days=1)),
+            ),
+            *todo(moved, "Altpapier rausstellen", *dates(start, start), "RRULE:FREQ=WEEKLY"),
+        ],
+    }
+    return [
+        (f"{uid}.ics", "\r\n".join([*head, *lines, "END:VCALENDAR", ""]))
+        for uid, lines in objects.items()
+    ]
