@@ -346,11 +346,14 @@ forgets the password after some hours asks for it again at a terminal, which
 is right for a credential that can order or delete things across a business
 and wrong for a board a non-developer opens from the application menu.
 
-**Checked, 2026-12-05:** against KWallet's Secret Service on this machine a
-throwaway entry was stored, read back by a second process and deleted
-(`tests/keyring.rs`, run by hand); with the session bus pointed nowhere the
-same code reports the keyring as unreachable instead of failing later, which
-that file now checks on every run. A test gives the binary an app password
+**Checked by the integration tier:** a throwaway entry is stored, read back
+by a second instance and deleted, in a keyring made for the run — a fresh
+KWallet under `keyring-sandbox` on the maintainer's machines, a gnome-keyring
+on a private bus on the CI runner (`tests/keyring.rs`, `just test-keyring`).
+The test refuses the session's own keyring; against that one, a KWallet, the
+same was done once by hand on 2026-12-05. With the session bus pointed
+nowhere the same code reports the keyring as unreachable instead of failing
+later, which that file checks on every run too. A test gives the binary an app password
 as a canary and looks for it in every file it wrote, its output, every
 answer and error and its arguments (`tests/login.rs`).
 

@@ -1,11 +1,15 @@
-//! The system keyring, for real: run by hand on a desktop session with
-//! `cargo test --test keyring -- --ignored --nocapture`.
+//! The system keyring, for real: one throwaway entry is stored, read back by
+//! a second instance and deleted. `just test-keyring` runs it, and with it the
+//! integration tier, against a keyring made for the run (local.just):
+//! `keyring-sandbox` where the machine has it — a private session bus with a
+//! fresh KWallet on it — or a gnome-keyring on a private bus with a data
+//! directory of its own, which is what the CI runner gets.
 //!
-//! It stores, reads and deletes one throwaway entry. Ignored by default: the
-//! gate runs where no keyring answers, and a test must not write into a
-//! person's keyring unasked. An isolated Secret Service to run it against
-//! automatically would need gnome-keyring, which this machine does not have;
-//! KWallet asks in a dialog before it makes a wallet.
+//! Ignored by default, so a plain `cargo test` leaves it out, and it refuses
+//! to run against anything else: a test must not write into a person's
+//! keyring. `DAVBOARD_TEST_KEYRING=throwaway` vouches for a keyring this file
+//! cannot recognise — a virtual machine's, or one's own on macOS or Windows,
+//! knowingly.
 //!
 //! The second test runs every time: it reaches no keyring at all.
 
@@ -19,9 +23,28 @@ use serde_json::Value;
 
 const NAME: &str = "selftest@davboard.invalid";
 
+/// Whether the keyring in reach was made to be thrown away: the session bus
+/// is the one `keyring-sandbox` started, or the caller vouches for it.
+fn throwaway_keyring() -> bool {
+    if std::env::var("DAVBOARD_TEST_KEYRING").is_ok_and(|vouched| vouched == "throwaway") {
+        return true;
+    }
+    let (Ok(bus), Ok(sandbox)) = (
+        std::env::var("DBUS_SESSION_BUS_ADDRESS"),
+        std::env::var("KEYRING_SANDBOX"),
+    ) else {
+        return false;
+    };
+    bus.starts_with(&format!("unix:path={sandbox}/run/bus"))
+}
+
 #[test]
-#[ignore = "writes a throwaway entry into this user's keyring"]
+#[ignore = "needs a keyring made for the run: just test-keyring"]
 fn a_password_survives_in_the_keyring_and_is_deleted_again() {
+    assert!(
+        throwaway_keyring(),
+        "refused: this would write into the keyring of this session — run `just test-keyring`"
+    );
     let secrets = Secrets::new(true);
     assert!(secrets.persistent(), "no keyring answered");
     assert_eq!(secrets.get(NAME), Ok(None));

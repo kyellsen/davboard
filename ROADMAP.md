@@ -66,8 +66,10 @@ Open until someone runs them on a real account:
   layout was looked at in an emulated 375-pixel window only.
 - **A list colour in the other clients:** whether Nextcloud Tasks and the
   phone show the colour the board set is not looked at.
-- **The keyring on GNOME, macOS and Windows.** Checked on KWallet only
-  (ARCHITECTURE.md §7).
+- **The keyring of a GNOME session, of macOS and of Windows.** The tests
+  store a password in a KWallet and in a gnome-keyring made for the run
+  (ARCHITECTURE.md §7); a GNOME desktop's own keyring, the macOS Keychain
+  and the Windows Credential Manager have not been tried.
 - **`CONTACT` through the other clients:** do Nextcloud Tasks, Apple
   Reminders, Thunderbird and Tasks.org keep a `CONTACT` line with its
   `ALTREP` when they edit the task?

@@ -59,6 +59,37 @@ demo: web
 [group('plumbing')]
 setup-local: web
 
+# The keyring test stores a password, so it gets a keyring made for the run
+# and never the session's own. keyring-sandbox (the maintainer's machines)
+# starts a private bus with a fresh KWallet; elsewhere a gnome-keyring on a
+# private bus does, its files in a directory that goes with the run -- the
+# CI runner's way (scripts/ci-setup.sh installs it). A machine with neither
+# says so and runs nothing: the test refuses the session's keyring itself.
+
+# The keyring for real, in one made for the run: an entry is stored, read back and deleted
+[group('app')]
+test-keyring: web
+    #!/usr/bin/env bash
+    set -euo pipefail
+    run=(cargo test --locked --quiet -p davboard --test keyring -- --ignored)
+    if command -v keyring-sandbox >/dev/null; then
+        keyring-sandbox "${run[@]}"
+    elif command -v gnome-keyring-daemon >/dev/null && command -v dbus-run-session >/dev/null; then
+        data="$(mktemp -d)"
+        trap 'rm -rf "$data"' EXIT
+        KEYRING_DATA="$data" DAVBOARD_TEST_KEYRING=throwaway dbus-run-session -- bash -c '
+            set -euo pipefail
+            echo throwaway | XDG_DATA_HOME="$KEYRING_DATA" \
+                gnome-keyring-daemon --daemonize --unlock --components=secrets >/dev/null
+            "$@"' _ "${run[@]}"
+    else
+        echo "keyring test not run: no keyring-sandbox and no gnome-keyring on this machine"
+    fi
+
+# The integration tier checks the keyring too
+[group('plumbing')]
+test-int-local: test-keyring
+
 # The browser is Playwright's headless Chromium alone (--only-shell: about
 # 130 MB instead of 700), kept in ~/.cache/ms-playwright; installing it again
 # does nothing. On a distribution Playwright has no build

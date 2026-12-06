@@ -17,3 +17,7 @@ command -v cargo-deny >/dev/null || cargo install --locked cargo-deny@0.22.3
 # installs the browser alone (local.just, `test-system-local`). This builds
 # the venv, which the workflow's next step then finds in place.
 uv run --locked playwright install --with-deps --only-shell chromium
+
+# A keyring for `just test-keyring` (local.just): gnome-keyring answers as the
+# Secret Service on a bus dbus-run-session makes for the one test.
+sudo apt-get install --yes --no-install-recommends gnome-keyring dbus >/dev/null

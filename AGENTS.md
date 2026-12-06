@@ -131,6 +131,7 @@ The same in every repository built from this template; `just --list` has more.
 | `just check` | the static gate, stacks at once; a stage whose inputs are unchanged since it passed is skipped (`--full` runs all) |
 | `just fix` | format and apply the safe lint fixes |
 | `just test` | unit + integration (`test-unit`, `test-int`, `test-system` one tier each); `just test <path>...` only the Python tests under the paths |
+| `just test-keyring` | the keyring for real, in one made for the run (`keyring-sandbox`, or a gnome-keyring on a private bus); the integration tier runs it, and the test refuses the session's own keyring |
 | `just ci` | `check`, then every test tier — a manual CI run; a push runs `ci-push`, the tiers `[tool.tiers]` names |
 | `just update-template` | the next template release, base layer and overlays |
 
