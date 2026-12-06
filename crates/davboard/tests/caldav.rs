@@ -6,18 +6,34 @@
 //! server with `If-Match`, that a change made elsewhere is refused, and that
 //! an item which went through the server and back differs from what the
 //! server held only in the properties the board owns.
+//!
+//! Some tests put a proxy between the board and Radicale (`Proxy`). It counts
+//! the board's writes, because an ETag cannot tell a write that changed
+//! nothing: Radicale's ETag is a hash of the content, and the board's stamps
+//! have a resolution of one second. It can also let another client change a
+//! task just before the board's write of it arrives.
 
 use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
+    sync::{Arc, Mutex},
+    time::Duration,
 };
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    extract::{Request, State},
+    response::Response,
+};
+use http_body_util::BodyExt;
 
 use davboard::{
     board::{Board, BoardError, Card, NewCard, View},
     dav::{Dav, DavError},
     ical::Item,
-    settings,
+    net, settings,
     task::Changes,
 };
 
@@ -81,13 +97,146 @@ impl Server {
 
     /// Stores a calendar object as another client would.
     async fn put(&self, uid: &str, body: &str) -> String {
-        let data = format!(
-            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//other client//EN\r\nBEGIN:VTODO\r\n\
-             UID:{uid}\r\nDTSTAMP:20261201T080000Z\r\n{}\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
-            body.trim().replace('\n', "\r\n")
-        );
-        self.dav().create(uid, &data).await.unwrap().href
+        self.dav()
+            .create(uid, &calendar(uid, body))
+            .await
+            .unwrap()
+            .href
     }
+
+    /// What the server holds at each of `hrefs`, byte for byte.
+    async fn held(&self, hrefs: &[&str]) -> Vec<String> {
+        let dav = self.dav();
+        let mut held = Vec::new();
+        for href in hrefs {
+            held.push(dav.fetch(href).await.unwrap().data);
+        }
+        held
+    }
+}
+
+/// A calendar object with one task, as another client writes it.
+fn calendar(uid: &str, body: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//other client//EN\r\nBEGIN:VTODO\r\n\
+         UID:{uid}\r\nDTSTAMP:20261201T080000Z\r\n{}\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
+        body.trim().replace('\n', "\r\n")
+    )
+}
+
+/// What the proxy saw and what it is to do.
+#[derive(Default)]
+struct Seen {
+    /// The path of every PUT that passed, in order.
+    puts: Vec<String>,
+    /// Before the first PUT to this path passes, another client stores this
+    /// calendar object there.
+    meddle: Option<(String, String)>,
+}
+
+/// A proxy in front of a `Server`, on a loopback port of its own.
+#[derive(Clone)]
+struct Proxy {
+    url: String,
+    target: String,
+    http: net::Client,
+    seen: Arc<Mutex<Seen>>,
+}
+
+impl Proxy {
+    async fn start(server: &Server) -> Proxy {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = Proxy {
+            url: format!(
+                "http://127.0.0.1:{}/",
+                listener.local_addr().unwrap().port()
+            ),
+            target: server.url.trim_end_matches('/').to_owned(),
+            http: net::client().unwrap(),
+            seen: Arc::default(),
+        };
+        let router = Router::new().fallback(forward).with_state(proxy.clone());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        proxy
+    }
+
+    /// A board that reaches `server` through this proxy, with the columns
+    /// `server.board` was last given.
+    fn board(&self, server: &Server) -> Board {
+        let dav = Dav::new(&self.url.parse().unwrap(), "demo", "demo", &server.list).unwrap();
+        Board::new(dav, &server.settings)
+    }
+
+    /// The paths written since the last call.
+    fn puts(&self) -> Vec<String> {
+        let mut puts = std::mem::take(&mut self.seen.lock().unwrap().puts);
+        puts.sort();
+        puts
+    }
+
+    fn meddle(&self, href: &str, data: String) {
+        self.seen.lock().unwrap().meddle = Some((href.to_owned(), data));
+    }
+
+    async fn send(&self, request: http::Request<String>) -> Response {
+        let answer = self.http.request(request).await.unwrap();
+        let (parts, body) = answer.into_parts();
+        let body = body.collect().await.unwrap().to_bytes();
+        let mut response = Response::new(Body::from(body));
+        *response.status_mut() = parts.status;
+        for (name, value) in &parts.headers {
+            if name != http::header::TRANSFER_ENCODING && name != http::header::CONTENT_LENGTH {
+                response.headers_mut().append(name, value.clone());
+            }
+        }
+        response
+    }
+}
+
+async fn forward(State(proxy): State<Proxy>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let path = parts.uri.path().to_owned();
+    let target = format!(
+        "{}{}",
+        proxy.target,
+        parts.uri.path_and_query().map_or("/", |p| p.as_str())
+    );
+    if parts.method == http::Method::PUT {
+        let meddle = {
+            let mut seen = proxy.seen.lock().unwrap();
+            seen.puts.push(path.clone());
+            seen.meddle
+                .take_if(|(href, _)| *href == path)
+                .map(|(_, data)| data)
+        };
+        if let Some(data) = meddle {
+            let mut elsewhere = http::Request::put(&target)
+                .header(http::header::CONTENT_TYPE, "text/calendar")
+                .body(data)
+                .unwrap();
+            elsewhere.headers_mut().insert(
+                http::header::AUTHORIZATION,
+                parts.headers[http::header::AUTHORIZATION].clone(),
+            );
+            let stored = proxy.send(elsewhere).await;
+            assert!(
+                stored.status().is_success(),
+                "the other client's write failed"
+            );
+        }
+    }
+    let body = to_bytes(body, usize::MAX).await.unwrap();
+    let mut onward = http::Request::builder()
+        .method(parts.method)
+        .uri(&target)
+        .body(String::from_utf8(body.to_vec()).unwrap())
+        .unwrap();
+    for (name, value) in &parts.headers {
+        if name != http::header::HOST && name != http::header::CONTENT_LENGTH {
+            onward.headers_mut().append(name, value.clone());
+        }
+    }
+    proxy.send(onward).await
 }
 
 impl Drop for Server {
@@ -591,4 +740,136 @@ impl Server {
     fn board_reusing_settings(&self) -> Board {
         Board::new(self.dav(), &self.settings)
     }
+}
+
+const COLUMNS: [&str; 3] = ["ANFRAGE", "ANGEBOT", "TERMIN"];
+
+#[tokio::test]
+async fn a_load_writes_only_what_rule_1_demands_and_a_second_load_writes_nothing() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    let other_column = server
+        .put("a", "SUMMARY:ANGEBOT Müller\nCATEGORIES:ANFRAGE,Privat")
+        .await;
+    let no_column = server.put("b", "SUMMARY:RECHNUNG Schmidt").await;
+    let agrees = server
+        .put("c", "SUMMARY:TERMIN Clausen\nCATEGORIES:TERMIN")
+        .await;
+    let no_keyword = server
+        .put("d", "SUMMARY:Hansen Fichte\nCATEGORIES:ANFRAGE")
+        .await;
+    let done = server
+        .put(
+            "e",
+            "SUMMARY:ANGEBOT Petersen\nSTATUS:COMPLETED\nCOMPLETED:20261201T080000Z",
+        )
+        .await;
+    let all = [
+        other_column.as_str(),
+        &no_column,
+        &agrees,
+        &no_keyword,
+        &done,
+    ];
+    drop(server.board(&COLUMNS));
+
+    proxy.board(&server).load().await.unwrap();
+    let mut written = vec![other_column.clone(), no_column.clone()];
+    written.sort();
+    assert_eq!(proxy.puts(), written);
+
+    // A second load, in a later second than the first: a re-stamp would
+    // show as a new LAST-MODIFIED, and any write at all as a PUT.
+    let before = server.held(&all).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let mut board = proxy.board(&server);
+    board.load().await.unwrap();
+    board.load().await.unwrap();
+    assert_eq!(proxy.puts(), Vec::<String>::new());
+    assert_eq!(server.held(&all).await, before);
+}
+
+#[tokio::test]
+async fn mirroring_a_keyword_leaves_the_title_as_it_was() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    // Two spaces, an escaped comma, trailing blanks, and long enough to be
+    // folded: a tidy-up of any of them would show.
+    let href = server
+        .put(
+            "spaced",
+            "SUMMARY:ANGEBOT  Müller\\, Weide und Linde am Teich hinter der Scheune  zwei Stämmlinge  \n\
+             CATEGORIES:Privat",
+        )
+        .await;
+    let before = server.held(&[&href]).await.remove(0);
+    drop(server.board(&COLUMNS));
+
+    proxy.board(&server).load().await.unwrap();
+
+    assert_eq!(proxy.puts(), std::slice::from_ref(&href));
+    let after = server.held(&[&href]).await.remove(0);
+    let lines = |data: &str, changed: bool| -> Vec<String> {
+        let mut lines: Vec<String> = Item::parse(data)
+            .unwrap()
+            .logical_lines()
+            .into_iter()
+            .filter(|line| {
+                let name = line.split([';', ':']).next().unwrap();
+                changed == ["CATEGORIES", "LAST-MODIFIED", "DTSTAMP"].contains(&name)
+            })
+            .collect();
+        lines.sort();
+        lines
+    };
+    // Everything but the tags and the two stamps is as it was, the SUMMARY
+    // line included, byte for byte.
+    assert_eq!(lines(&after, false), lines(&before, false));
+    assert!(
+        lines(&after, true).contains(&"CATEGORIES:ANGEBOT,Privat".to_owned()),
+        "{after}"
+    );
+}
+
+#[tokio::test]
+async fn a_task_changed_elsewhere_while_mirroring_is_left_for_the_next_load() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    let raced = server
+        .put("raced", "SUMMARY:ANGEBOT Hansen\nCATEGORIES:ANFRAGE")
+        .await;
+    let calm = server
+        .put("calm", "SUMMARY:TERMIN Clausen\nCATEGORIES:ANFRAGE")
+        .await;
+    drop(server.board(&COLUMNS));
+    // Between the board's listing and its write, someone adds a note.
+    proxy.meddle(
+        &raced,
+        calendar(
+            "raced",
+            "SUMMARY:ANGEBOT Hansen\nCATEGORIES:ANFRAGE\nDESCRIPTION:Rückruf am Montag",
+        ),
+    );
+    let mut board = proxy.board(&server);
+
+    let view = board
+        .load()
+        .await
+        .expect("a conflict does not stop the load");
+
+    assert_eq!(card(&view, "TERMIN Clausen").task.tags, ["TERMIN"]);
+    assert!(server.held(&[&calm]).await[0].contains("CATEGORIES:TERMIN"));
+    let held = server.held(&[&raced]).await.remove(0);
+    assert!(held.contains("Rückruf am Montag"), "{held}");
+    assert!(held.contains("CATEGORIES:ANFRAGE"), "{held}");
+
+    // The next load mirrors it, over the other client's version.
+    let view = board.load().await.unwrap();
+    let hansen = card(&view, "ANGEBOT Hansen");
+    assert_eq!(hansen.task.tags, ["ANGEBOT"]);
+    assert_eq!(hansen.task.note, "Rückruf am Montag");
+    assert!(
+        server.held(&[&raced]).await[0].contains("CATEGORIES:ANGEBOT"),
+        "the skipped task was not mirrored on the next load"
+    );
 }
