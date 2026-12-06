@@ -33,8 +33,8 @@ cd davboard-<version>-x86_64-unknown-linux-gnu
 That puts the command, an entry in the application menu and the icon under
 `~/.local`, for this user; `sudo PREFIX=/usr/local ./install.sh` installs
 for everyone, and `./install.sh --uninstall` removes it again. The release
-lists the archives' checksums in `SHA256SUMS`. A Flatpak and a Homebrew
-formula are prepared and not published ([ROADMAP.md](ROADMAP.md)).
+lists the archives' checksums in `SHA256SUMS`. A Homebrew formula is built
+with every release and not published ([ROADMAP.md](ROADMAP.md)).
 
 To build it yourself you need Rust, Node and pnpm, and nothing else of this
 repository's tooling:
@@ -284,8 +284,8 @@ dark, language, the keys, and signing out.
 - `web/` — the board's page, built into the binary
 - `skills/davboard/` — the skill that tells an AI agent how to use the command
 - `packaging/` — what an installed davboard consists of beside the binary:
-  the menu entry, the icon, the installer of the release archive, the
-  Flatpak manifest and the Homebrew formula
+  the menu entry, the icon, the installer of the release archive and the
+  Homebrew formula
 - `scripts/dist.sh`, `scripts/publish.sh` — build the release archives and
   publish them ([docs/development/release.md](docs/development/release.md))
 - `scripts/launch.sh` — runs the app from a checkout, rebuilding it when the

@@ -104,41 +104,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # The Flatpak of the x86_64 archive, as a bundle among the run's artifacts.
-  # No release carries it yet: it has been built, not started on a desktop
-  # (ROADMAP.md), and the publish job does not wait for it.
-  flatpak:
-    name: Flatpak bundle
-    needs: archive
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    # flatpak-builder needs to make sandboxes, which a plain runner forbids;
-    # the image and the option are what the action's own instructions use.
-    container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
-      options: --privileged
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: archive-x86_64-unknown-linux-gnu
-          path: dist
-
-      - name: Unpack the archive beside the manifest
-        run: |
-          mkdir packaging/flatpak/davboard
-          tar -xzf dist/davboard-*-x86_64-unknown-linux-gnu.tar.gz \
-            --strip-components=1 -C packaging/flatpak/davboard
-
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
-        with:
-          manifest-path: packaging/flatpak/io.github.kyellsen.davboard.yml
-          bundle: davboard-x86_64.flatpak
-          cache: false
-
   publish:
     name: Publish
     if: github.event_name == 'push'

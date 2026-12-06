@@ -4,7 +4,7 @@
 >
 > **AS-IS:** no version has been released. The archives were built and
 > installed on one machine; the workflow has not run on GitHub yet, and there
-> is no Homebrew tap and no Flathub entry (ROADMAP.md).
+> is no Homebrew tap (ROADMAP.md).
 
 A release is a tag `v<version>` on `main`. The workflow
 `.github/workflows/release.yml` builds everything from it and publishes the
@@ -40,10 +40,6 @@ version without a section in the changelog.
   (`packaging/homebrew/davboard.rb.in`). A tap takes it as
   `Formula/davboard.rb`; no tap exists yet, so today it is only a file of the
   release.
-
-The same run builds a Flatpak bundle from the x86_64 archive
-(`packaging/flatpak/`) and keeps it among the run's artifacts; no release
-carries it.
 
 A pull request that touches what a release is made of runs the same builds
 and publishes nothing, so a release that cannot be built shows before its

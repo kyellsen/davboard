@@ -168,7 +168,7 @@ changes the project's own places above and leaves the template's files alone.
 | `crates/davboard/tests/` | Rust integration tests: against Radicale (`support/`), through a proxy that counts writes, against a stand-in for the Nextcloud login, the built binary with a canary password, and (by hand) the real keyring |
 | `web/src/` | The page: `App.svelte` (which view), `tokens.css`, and under `lib/` the views (`Board`, `Sidebar`, `Setup`), the texts, the icons and pure helpers with their vitest tests |
 | `skills/davboard/` | The agent skill: when to use the command, and how |
-| `packaging/` | What an installed davboard consists of beside the binary: menu entry, icon, the archive's `install.sh`, the Flatpak manifest, the Homebrew formula's template |
+| `packaging/` | What an installed davboard consists of beside the binary: menu entry, icon, the archive's `install.sh`, the Homebrew formula's template |
 | `scripts/dist.sh`, `scripts/publish.sh` | The release archive of one target (`just dist`), and the GitHub release of a tag (`docs/development/release.md`) |
 | `scripts/launch.sh` | Runs the app from the checkout, rebuilding when it moved on |
 | `src/davboard/` | The throwaway CalDAV server and the demo's sample tasks |

@@ -82,10 +82,6 @@ Open until someone runs them on a real account:
   started on Fedora only. That its binary asks for nothing newer than glibc
   2.31 is checked at build time (`scripts/dist.sh`); a start on Debian,
   Ubuntu, Mint or Arch is not.
-- **The Flatpak on a desktop.** The release binary reaches the keyring from
-  inside the runtime's sandbox with the manifest's permissions; the bundle
-  itself has not been built or started anywhere, and whether the browser
-  opens from inside it is unknown.
 
 ## Before the repository is made public
 
@@ -108,10 +104,11 @@ In this order; nothing else is built before it.
 
 What limits the board today. Each item waits for someone who needs it.
 
-- **More ways to install.** A Flatpak manifest and a Homebrew formula are
-  built with every release and published nowhere: there is no tap, Flathub
-  wants a build from source, and the Flatpak has not been started on a
-  desktop. macOS and Windows have no build.
+- **More ways to install.** No Flatpak is built: the board is a local
+  server with a command line that agents call, which a sandbox makes
+  awkward, and Flathub wants a build from source. The Homebrew formula is
+  built with every release and published nowhere, because there is no tap.
+  macOS and Windows have no build.
 - **Changing or completing a repeating task on the board.** A repeating
   task is shown and marked; completing it is refused, and one whose single
   dates were changed is not changed at all (ARCHITECTURE.md §11).
