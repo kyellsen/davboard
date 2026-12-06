@@ -391,8 +391,44 @@ pub async fn run(command: Command, session: &Arc<Session>) -> Done {
         board_command => {
             let held = session.clone();
             let mut board = blocking(move || held.board()).await?;
-            let view = board.load().await?;
+            let view = if board_command.only_reads() {
+                board.read().await?
+            } else {
+                board.load().await?
+            };
             on_board(board_command, &mut board, view).await
+        }
+    }
+}
+
+impl Command {
+    /// Whether the command only reads: then it writes nothing, not even
+    /// the tags a load brings in line with titles (ARCHITECTURE.md §5).
+    /// Every command is named, so a new one is decided here.
+    fn only_reads(&self) -> bool {
+        match self {
+            Command::Status
+            | Command::Lists
+            | Command::Cards(_)
+            | Command::Contacts(_)
+            | Command::Columns { change: None }
+            | Command::StageRule { change: None }
+            | Command::Calendars { change: None } => true,
+            Command::Serve
+            | Command::Login(_)
+            | Command::Logout
+            | Command::Use(_)
+            | Command::Columns { change: Some(_) }
+            | Command::StageRule { change: Some(_) }
+            | Command::Calendars { change: Some(_) }
+            | Command::Add(_)
+            | Command::Edit(_)
+            | Command::Move(_)
+            | Command::Complete(_)
+            | Command::Reopen(_)
+            | Command::Delete(_)
+            | Command::Schedule(_)
+            | Command::Unschedule(_) => false,
         }
     }
 }

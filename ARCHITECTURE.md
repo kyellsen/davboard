@@ -169,6 +169,14 @@ The rules are in `stage.rs` and, for the user, in the README. The reasons:
   sees the task move. These are the only writes a load makes. A completed
   task is not touched, and neither is a cancelled one (`STATUS:CANCELLED`):
   both are closed, stand with the completed cards, and reopen alike.
+- **A command that only reads writes nothing** (decided 2026-12-06):
+  `cards`, `columns`, `stage-rule` and `calendars` without a change read the
+  list with `Board::read`, which leaves the tags as the server holds them.
+  The page's load follows the titles, and so does every other command
+  (`Command::only_reads` names each one). The view is the same either way:
+  under the `title` rule the keyword places the card, whatever its tags say.
+  **Why:** every board command used to load, so an agent that only asked
+  what is on the board wrote to the list.
 - **A load never fails because one of these writes did** (decided
   2026-12-06). A task that changed elsewhere in the meantime is left for
   the next load, silently. A write the server refuses — 403 where the

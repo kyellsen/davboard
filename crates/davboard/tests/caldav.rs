@@ -36,8 +36,10 @@ use libdav::{
 };
 use support::Radicale;
 
+use clap::Parser;
 use davboard::{
     board::{Board, BoardError, Card, NewCard, View},
+    cli,
     config::{Config, Fixed},
     dav::{Dav, DavError},
     event::NewEvent,
@@ -1195,6 +1197,86 @@ async fn under_the_tags_rule_no_title_is_read_or_written_and_loading_writes_noth
     assert_eq!(card(&view, title).task.tags, ["ANGEBOT", "Privat"]);
     let after = server.held(&[&offer]).await.remove(0);
     assert_eq!(summary_line(&after), summary_line(&before[0]));
+}
+
+/// Runs one command of the command line, as `davboard <words>` would.
+async fn command(session: &Arc<Session>, words: &[&str]) -> serde_json::Value {
+    let parsed = cli::Cli::try_parse_from(std::iter::once("davboard").chain(words.iter().copied()))
+        .unwrap_or_else(|e| panic!("{words:?}: {e}"));
+    cli::run(parsed.command.unwrap(), session)
+        .await
+        .unwrap_or_else(|failure| panic!("{words:?}: {}", failure.message()))
+}
+
+#[tokio::test]
+async fn a_command_that_only_reads_writes_nothing_and_the_page_s_load_mirrors() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    // Both titles name a column their tags do not: a load mirrors them.
+    let offer = server
+        .put("a", "SUMMARY:ANGEBOT Müller\nCATEGORIES:ANFRAGE,Privat")
+        .await;
+    let visit = server.put("b", "SUMMARY:TERMIN Lorenzen").await;
+    let all = [offer.as_str(), &visit];
+    let before = server.held(&all).await;
+    drop(server.board(&COLUMNS));
+    let session = proxy.session(&server);
+
+    for words in [
+        &["cards", "--all"][..],
+        &["columns"],
+        &["stage-rule"],
+        &["calendars"],
+        &["lists"],
+        &["status"],
+    ] {
+        command(&session, words).await;
+    }
+    assert_eq!(proxy.puts(), Vec::<String>::new());
+    assert_eq!(server.held(&all).await, before);
+
+    // The view is the one a load answers with: the title places the card.
+    let answer = command(&session, &["cards", "--all"]).await;
+    let placed = |cards: Vec<(String, Option<String>)>| {
+        let mut cards = cards;
+        cards.sort();
+        cards
+    };
+    let read = placed(
+        answer["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|card| {
+                let column = card["column"].as_str().map(str::to_owned);
+                (card["title"].as_str().unwrap().to_owned(), column)
+            })
+            .collect(),
+    );
+    assert_eq!(
+        read,
+        [
+            ("ANGEBOT Müller".to_owned(), Some("ANGEBOT".to_owned())),
+            ("TERMIN Lorenzen".to_owned(), Some("TERMIN".to_owned())),
+        ]
+    );
+
+    // The page's load of the same list writes what rule 1 demands.
+    let view = session.board().unwrap().load().await.unwrap();
+    let mut written = all.map(str::to_owned).to_vec();
+    written.sort();
+    assert_eq!(proxy.puts(), written);
+    let loaded = placed(
+        view.cards
+            .iter()
+            .map(|card| (card.task.title.clone(), card.column.clone()))
+            .collect(),
+    );
+    assert_eq!(loaded, read);
+    assert_eq!(
+        card(&view, "ANGEBOT Müller").task.tags,
+        ["ANGEBOT", "Privat"]
+    );
 }
 
 #[tokio::test]

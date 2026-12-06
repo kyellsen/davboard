@@ -109,6 +109,11 @@ was set, and 0.3.0 is still being added to. What is open is in
   other parameters another app gave it; only an `ALTREP` of the old text
   goes. A title or note set to what it already says is no longer written
   at all.
+- A command that only reads — `cards`, `columns`, `stage-rule` and
+  `calendars` without a change, `lists`, `contacts`, `status` — writes
+  nothing. Under the `title` rule `cards` used to bring tags in line with
+  titles on the server; it answers with the same columns as before. The
+  page's load still does that, and so do the commands that change something.
 
 ## 0.2.0 — 2026-12-05
 

@@ -219,8 +219,21 @@ impl Board {
     /// Reads the list from the server and brings the tags of open tasks in
     /// line with their titles (stage rule 1, under the `title` rule only);
     /// then the contacts the tasks link to and the appointments made from
-    /// them.
+    /// them. The page's load, and a command's that changes tasks.
     pub async fn load(&mut self) -> Result<View> {
+        self.fetch(true).await
+    }
+
+    /// Reads the list like `load`, and writes nothing: the tags stay as the
+    /// server holds them. The columns are the same either way, since under
+    /// the `title` rule a title's keyword places its card whatever the tags
+    /// say. A command that only reads uses this, so that asking what is on
+    /// the board does not change the list (ARCHITECTURE.md §5).
+    pub async fn read(&mut self) -> Result<View> {
+        self.fetch(false).await
+    }
+
+    async fn fetch(&mut self, follow: bool) -> Result<View> {
         let resources = self.dav.list().await?;
         self.items = resources
             .into_iter()
@@ -228,7 +241,11 @@ impl Board {
             .map(|resource| (resource.href.clone(), resource))
             .collect();
         let layout = self.layout()?;
-        self.follow_titles(&layout).await?;
+        if follow {
+            self.follow_titles(&layout).await?;
+        } else {
+            self.unread[2] = None;
+        }
         self.calendar = self
             .settings()?
             .calendar_of(self.dav.list_href())

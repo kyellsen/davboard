@@ -59,6 +59,9 @@ davboard columns                  # the columns in order, and tags or first word
 davboard stage-rule               # where this list reads a card's column from: title or tags
 ```
 
+These, `lists`, `calendars`, `contacts` and `status` only read: they write
+nothing to the server. Ask as often as you need.
+
 A card: `uid` (its id for every other command), `title`, `note`, `due`
 (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`, or null), `completed` (true for
 a closed task: completed, or cancelled in another app), `cancelled` (true
