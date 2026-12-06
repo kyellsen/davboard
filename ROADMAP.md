@@ -2,8 +2,8 @@
 
 > **Status:** v0.3.0 — the lists in a sidebar, typing in the card, the open
 > add line, sorting and the phone layout are built and proven against test
-> servers; the checks against the real Nextcloud below have not been worked
-> through.
+> servers, and in daily use on one real Nextcloud; the checks below that
+> daily use does not answer are open.
 
 ## Milestones
 
@@ -13,33 +13,38 @@
 | **v0.2.0** | **For people and agents** — sign-in through the Nextcloud's own page, the access in the system keyring, every operation as a JSON command, a skill for agents, German and English, the translucent look, a desktop launcher | Done, against the test servers |
 | **v0.3.0** | **Everyday use** — every list of the account in a sidebar, each with its own columns; a click types in a card, an open line adds the next one; each column sorts by hand, due date, title or last change, completed tasks below; Nextcloud's blue with more contrast, larger icons; a layout for a phone-sized window | Done, against the test servers |
 | **v0.3.0** | **People, appointments, links** — the links of a note as buttons; contacts of the account's address books found, linked to a task and shown with call, mail and map; an appointment made from a card in a calendar of the account, shown and deleted | Done, against the test server |
-| **v0.3.x** | **Verified on the real list** — the checks below, each needing a person at the Nextcloud | Open |
+| **v0.3.x** | **Verified on the real list** — the checks below, each needing a person at the Nextcloud | Partly: what daily use covers |
+
+## In use on a real Nextcloud
+
+The tests drive Radicale, and the sign-in a stand-in for the Nextcloud's
+login addresses (`crates/davboard/tests/login.rs`). Beside them the
+maintainer works on the board every day, on his own Nextcloud and a list of
+some hundred tasks (state of 2026-12-06). That is use, not a written test
+run, and one server; it answers these:
+
+- **The sign-in:** Login Flow v2 against the real server, the access kept in
+  the keyring, the board continuing by itself.
+- **Connection:** TLS, and the task lists found from
+  `https://<host>/remote.php/dav`.
+- **Nextcloud's validation of a write:** sabre/dav accepts what the board
+  writes when a task is added, edited, moved and completed.
+- **A drag with a real mouse**, and the look on a real screen, a wide board
+  included.
 
 ## Not verified yet — needs a person and the Nextcloud
 
-Everything was driven against Radicale, and the sign-in against a stand-in
-for the Nextcloud's login addresses (`crates/davboard/tests/login.rs`). Open
-until someone runs them on the real account:
+Open until someone runs them on a real account:
 
-- **The sign-in itself:** Login Flow v2 against the real server — the tab
-  opens, the access appears under *Devices & sessions* as
-  `davboard (<host>)`, the board continues by itself.
 - **Signing out revokes:** the entry is gone from *Devices & sessions*
   afterwards. The address used (`/ocs/v2.php/core/apppassword`) is from
-  Nextcloud's documentation; no real server has answered it yet.
-- **Connection:** TLS, and the task lists found from
-  `https://<host>/remote.php/dav`.
-- **Nextcloud's validation of a write:** sabre/dav checks more than Radicale
-  does. Edit, move and complete one task each and read it back.
+  Nextcloud's documentation; whether a real server has answered it is not
+  recorded.
 - **Apple Reminders on the same account:** does it keep `CATEGORIES` when it
   edits a task, and does it honour an `X-APPLE-SORT-ORDER` the board wrote?
   (ARCHITECTURE.md §6.) If it drops tags, the title keyword is the stage that
   survives — which is what rule 1 is for.
 - **Thunderbird:** the same two questions.
-- **A drag with a real mouse**, and the look on a real screen. The board was
-  driven by keyboard and by scripted pointer events. That includes the feel
-  of a wide board: how fast it scrolls under a card held near an edge, and
-  the wheel of a real mouse or a trackpad.
 - **Touch:** a drag with a finger, and the swipe between columns. The phone
   layout was looked at in an emulated 375-pixel window only.
 - **The list colours of a Nextcloud.** Read from `calendar-color`; seen on
@@ -59,15 +64,30 @@ until someone runs them on the real account:
 - **Where a click on `tel:`, `mid:` and `geo:` goes.** That is the
   desktop's registration, not the board's; seen on KDE with Thunderbird and
   KDE Connect only.
+- **Another distribution.** The release archive was built, installed and
+  started on Fedora only. That its binary asks for nothing newer than glibc
+  2.31 is checked at build time (`scripts/dist.sh`); a start on Debian,
+  Ubuntu, Mint or Arch is not.
+- **The Flatpak on a desktop.** The release binary reaches the keyring from
+  inside the runtime's sandbox with the manifest's permissions; the bundle
+  itself has not been built or started anywhere, and whether the browser
+  opens from inside it is unknown.
 
 ## Not built — TO-BE, nothing below exists
 
 - **An MCP server** beside the command line, for agents that cannot run a
   shell. A third shell over the same core (ARCHITECTURE.md §2).
-- **An app window** instead of a browser tab, and **installable packages**:
-  Flatpak, macOS, Windows. Today the app is built from its checkout, and
-  nothing here puts the command on the PATH or an entry in the application
-  menu: both are a launcher the user makes, pointing at `scripts/launch.sh`.
+- **A published release.** The archives, their installer and the workflow
+  that publishes them exist (`docs/development/release.md`); no version is
+  tagged, and the workflow has not run on GitHub.
+- **A Homebrew tap.** Each release would carry its formula; the repository
+  that makes `brew install` find it does not exist.
+- **Flathub.** The manifest here packs the release binary; Flathub builds
+  from source, with the crates and the page's packages vendored, and wants
+  the releases listed in the metainfo file. Whether it takes an app whose
+  window is a browser tab is not settled.
+- **An app window** instead of a browser tab, and packages for **macOS and
+  Windows**.
 - **The server's detail texts in German.** The page's own texts are in both
   languages; the reason a rule refused something comes from the binary in
   English, inside a translated sentence. Translating it needs message codes
