@@ -27,6 +27,10 @@ a write that would overwrite someone else's, and can be removed at any time
 without anything being lost — the columns are ordinary tags, the stages
 ordinary words in titles.
 
+It holds for what stands beside the list as well. The address book is only
+read. An appointment the board made is the calendar's from then on: the
+board shows it and can delete it, and never changes it.
+
 Every design decision is subordinate to this.
 
 ## What it will not become
@@ -35,6 +39,13 @@ Every design decision is subordinate to this.
   page keeps a picture of its last load to start fast, and takes no input
   until the server has answered (ARCHITECTURE.md §1).
 - **No project management.** No assignees, estimates, swimlanes or reports.
+- **No mail client, no address book, no calendar.** The board links to a
+  mail, a contact and an appointment and hands the click to the programs
+  that are made for them.
+- **Nothing for one vendor's service or one trade.** What the board works
+  on is what every CalDAV and CardDAV account has. An integration with a
+  bookkeeping, a shop or a CRM is a program of its own, built on the
+  command's JSON.
 - **No bookkeeping.** What compares tasks with invoices or quotations belongs
   in `baumpflege`.
 

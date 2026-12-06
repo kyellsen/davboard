@@ -39,8 +39,8 @@ it, and light and dark with it.
 ## Working on the board
 
 - **Click a task and type** to change its title; `Enter` keeps it, `Esc`
-  leaves it as it was. Note, due date and tags are behind the task's ⋯ (or
-  a click on its date).
+  leaves it as it was. Note, due date, tags, contacts and appointments are
+  behind the task's ⋯ (or a click on its date).
 - **The line at the bottom of every column stays open:** type a task, press
   `Enter`, type the next one.
 - **Each column sorts its own way** — by hand, by due date, alphabetically,
@@ -66,6 +66,37 @@ server refuses. Press `r` to see what another device changed. If a task
 changed elsewhere since the board loaded it, your change is refused, the
 board reloads and says so — nothing is overwritten.
 
+## People, appointments and links
+
+A task is usually about someone, happens at some time and points somewhere.
+The board shows all three from what the account already holds — the address
+book and the calendar beside the task list — and adds no place of its own.
+
+- **A link in a note is one click.** A web address, a mail address,
+  `tel:+49…`, `geo:54.3,10.1` and `mid:<Message-ID>` in a task's note show as
+  small buttons on the card and in its details: the page opens beside the
+  board, the rest goes to whatever the system uses for it — the mail program,
+  the phone, the map. `mid:` opens one mail in a mail program that knows the
+  scheme, such as Thunderbird: paste it into the note of the task the mail
+  started. The note itself stays plain text; nothing is written.
+- **A task names its contacts.** In the details, *Find in the address book*
+  searches the account's address books (CardDAV) by name, organisation, mail
+  address or number. A linked contact shows on the card with one click each
+  to call, write and find the way; the details list every number and
+  address. The board reads the address book and never changes it. The link
+  is one standard line on the task (`CONTACT`), so it travels with the task
+  and is gone with it.
+- **A task gets an appointment.** In the details, *New appointment* takes a
+  day, optionally from when until when, and a place — the first contact's
+  address is filled in. It is made in a calendar of the account, chosen once
+  per task list, as an ordinary event that names its task; the card shows
+  the next one. The board can delete it again. Moving it is done in the
+  calendar, on any device, and the board shows where it stands now.
+
+Contacts and appointments need nothing set up: the address books and
+calendars are found on the server the task list is on. A server without
+either leaves the board as it is.
+
 ## From the shell, and for agents
 
 The same command works on the list without the board, and answers in JSON:
@@ -75,11 +106,14 @@ davboard cards --column ANGEBOT
 davboard add "Müller Weide" --column ANFRAGE --due 2027-02-03
 davboard move <uid> --column TERMIN
 davboard complete <uid>
+davboard contacts thomsen
+davboard edit <uid> --add-contact <the contact's href>
+davboard schedule <uid> --start 2027-02-03T08:00:00Z --location "Hofweg 2"
 ```
 
 `davboard --help` lists every command: `status`, `lists`, `use`, `cards`,
-`columns`, `add`, `edit`, `move`, `complete`, `reopen`, `delete`, `login`,
-`logout`. Each talks CalDAV itself, with the access from the keyring — no
+`columns`, `add`, `edit`, `move`, `complete`, `reopen`, `delete`, `contacts`,
+`calendars`, `schedule`, `unschedule`, `login`, `logout`. Each talks CalDAV itself, with the access from the keyring — no
 running board, no browser and no mail client is needed, and the password is
 never printed. A failure is JSON on standard error with an exit code per kind
 (`davboard --help`, at the end). For AI agents the repository ships a skill,
@@ -93,7 +127,8 @@ just demo     # the board on a throwaway CalDAV server with sample tasks
 ```
 
 `just demo` needs no sign-in: it starts a CalDAV server on a loopback port,
-fills it with a tree-care business's week, and opens the board on it.
+fills it with a tree-care business's week — tasks, an address book and a
+calendar, all invented — and opens the board on it.
 Nothing it shows is kept.
 
 ## How a task finds its column
@@ -140,7 +175,7 @@ taken away.
 | `Alt` + `←` `→` | move the column |
 | `n` | new card in this column: type, `Enter`, type the next |
 | `Enter` | type in the card's title (`Esc` leaves it as it was) |
-| `e` | note, due date and tags of the card (`Ctrl`+`Enter` saves) |
+| `e` | note, due date, tags, contacts and appointments of the card (`Ctrl`+`Enter` saves) |
 | `c` | complete or reopen the card |
 | `Delete` | delete the card, on the server |
 | `/` or `f` | filter (`Esc` clears) |

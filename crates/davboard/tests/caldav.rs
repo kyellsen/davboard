@@ -29,18 +29,23 @@ use axum::{
     response::Response,
 };
 use http_body_util::BodyExt;
-use libdav::caldav::{CalendarComponent, CreateCalendar};
+use libdav::{
+    caldav::{CalendarComponent, CreateCalendar},
+    carddav::CreateAddressBook,
+    dav::{Delete, PutResource, WebDavClient},
+};
 use support::Radicale;
 
 use davboard::{
     board::{Board, BoardError, Card, NewCard, View},
     config::{Config, Fixed},
     dav::{Dav, DavError},
+    event::NewEvent,
     ical::Item,
     net,
     session::{OpenError, Session},
     settings, setup,
-    task::Changes,
+    task::{Changes, ContactRef},
 };
 
 /// A Radicale with one empty task list, and a settings directory for the
@@ -94,14 +99,30 @@ impl Server {
         let made = CreateCalendar::new(&href)
             .with_display_name(name)
             .with_components(components);
-        let url = self.url.parse().unwrap();
+        self.other_client().request(made).await.unwrap();
+        href
+    }
+
+    /// Another client of the account: it writes where the board only reads.
+    fn other_client(&self) -> WebDavClient<tower_http::auth::AddAuthorization<net::Client>> {
         let http =
             tower_http::auth::AddAuthorization::basic(net::client().unwrap(), "demo", "demo");
-        libdav::dav::WebDavClient::new(url, http)
-            .request(made)
-            .await
-            .unwrap();
+        WebDavClient::new(self.url.parse().unwrap(), http)
+    }
+
+    /// Makes an address book beside the task list.
+    async fn book(&self, name: &str) -> String {
+        let href = format!("/demo/{}/", name.to_lowercase());
+        let made = CreateAddressBook::new(&href).with_display_name(name);
+        self.other_client().request(made).await.unwrap();
         href
+    }
+
+    /// Stores a new object at `href` as another client would: a vCard in an
+    /// address book, an event in a calendar.
+    async fn store(&self, href: &str, data: &str, content_type: &str) {
+        let put = PutResource::new(href).create(data, content_type);
+        self.other_client().request(put).await.unwrap();
     }
 
     /// What the server holds at each of `hrefs`, byte for byte.
@@ -312,8 +333,9 @@ fn names(items: &[&str]) -> Vec<String> {
 /// The unfolded lines of an item that the board does not own, sorted: a
 /// server may reorder and refold what it stores, but not rewrite it.
 fn foreign_lines(data: &str) -> Vec<String> {
-    const OWNED: [&str; 10] = [
+    const OWNED: [&str; 11] = [
         "SUMMARY",
+        "CONTACT",
         "DESCRIPTION",
         "DUE",
         "STATUS",
@@ -378,10 +400,15 @@ async fn every_line_the_board_does_not_own_survives_its_writes() {
         tags: Some(names(&["ANGEBOT", "Privat", "Eilt"])),
         completed: Some(true),
         sort: Some(7),
+        contacts: Some(vec![ContactRef {
+            name: "Müller, Alex; Hof".into(),
+            href: "https://dav.example.org/books/kim/alex.vcf".into(),
+        }]),
     };
     let view = board.edit(&href, &moved.etag, &changes).await.unwrap();
     let edited = card(&view, "ANGEBOT Müller Weide und Linde");
     assert!(edited.task.completed);
+    assert_eq!(edited.task.contacts, changes.contacts.clone().unwrap());
     assert_eq!(edited.task.due.as_deref(), Some("2026-12-24T07:30:00Z"));
     assert_eq!(
         edited.task.note,
@@ -450,7 +477,7 @@ async fn the_stage_rules_place_cards_and_loading_writes_only_what_rule_1_demands
         .put("a", "SUMMARY:ANGEBOT Müller\nCATEGORIES:ANFRAGE,Privat")
         .await;
     let tagged = server
-        .put("b", "SUMMARY:Hansen Fichte\nCATEGORIES:Privat,anfrage")
+        .put("b", "SUMMARY:Thomsen Fichte\nCATEGORIES:Privat,anfrage")
         .await;
     let plain = server
         .put("c", "SUMMARY:Säge warten\nCATEGORIES:Werkstatt")
@@ -459,7 +486,7 @@ async fn the_stage_rules_place_cards_and_loading_writes_only_what_rule_1_demands
     let done = server
         .put(
             "e",
-            "SUMMARY:TERMIN Clausen\nSTATUS:COMPLETED\nCOMPLETED:20261201T080000Z",
+            "SUMMARY:TERMIN Lorenzen\nSTATUS:COMPLETED\nCOMPLETED:20261201T080000Z",
         )
         .await;
     let etag = |href: &str| {
@@ -500,7 +527,7 @@ async fn the_stage_rules_place_cards_and_loading_writes_only_what_rule_1_demands
     );
     // Rule 2: a tag that is a column decides; rule 3: the catch-all.
     assert_eq!(
-        card(&view, "Hansen Fichte").column.as_deref(),
+        card(&view, "Thomsen Fichte").column.as_deref(),
         Some("ANFRAGE")
     );
     assert_eq!(card(&view, "Säge warten").column, None);
@@ -523,7 +550,7 @@ async fn a_move_leaves_the_card_with_the_column_s_keyword_and_tag() {
         .put("a", "SUMMARY:ANFRAGE Müller\nCATEGORIES:ANFRAGE")
         .await;
     server
-        .put("b", "SUMMARY:Hansen Fichte\nCATEGORIES:Privat")
+        .put("b", "SUMMARY:Thomsen Fichte\nCATEGORIES:Privat")
         .await;
     server.put("c", "SUMMARY:Petersen\nCATEGORIES:Termin").await;
     let mut board = server.board(&["ANFRAGE", "Termin"]);
@@ -540,12 +567,12 @@ async fn a_move_leaves_the_card_with_the_column_s_keyword_and_tag() {
     assert_eq!(moved.task.tags, ["Termin"]);
 
     // A title without one gets the keyword in front.
-    let without = card(&view, "Hansen Fichte").clone();
+    let without = card(&view, "Thomsen Fichte").clone();
     let view = board
         .move_card(&without.href, &without.etag, Some("ANFRAGE"), None)
         .await
         .unwrap();
-    let prefixed = card(&view, "ANFRAGE Hansen Fichte").clone();
+    let prefixed = card(&view, "ANFRAGE Thomsen Fichte").clone();
     assert_eq!(prefixed.column.as_deref(), Some("ANFRAGE"));
     assert_eq!(prefixed.task.tags, ["ANFRAGE", "Privat"]);
 
@@ -567,7 +594,7 @@ async fn a_move_leaves_the_card_with_the_column_s_keyword_and_tag() {
         .move_card(&prefixed.href, &prefixed.etag, None, None)
         .await
         .unwrap();
-    let freed = card(&view, "Hansen Fichte");
+    let freed = card(&view, "Thomsen Fichte");
     assert_eq!(freed.column, None);
     assert_eq!(freed.task.tags, ["Privat"]);
 
@@ -663,12 +690,12 @@ async fn a_card_is_created_completed_and_deleted_on_the_server() {
         .await
         .unwrap();
     let keyworded = NewCard {
-        title: "TERMIN Hansen".into(),
+        title: "TERMIN Thomsen".into(),
         column: Some("ANFRAGE".into()),
         ..NewCard::default()
     };
     let view = board.create(keyworded).await.unwrap();
-    let termin = card(&view, "TERMIN Hansen");
+    let termin = card(&view, "TERMIN Thomsen");
     assert_eq!(
         (termin.column.as_deref(), termin.task.tags.as_slice()),
         (Some("TERMIN"), &names(&["TERMIN"])[..])
@@ -712,7 +739,7 @@ async fn columns_are_created_reordered_renamed_and_removed() {
         .put("a", "SUMMARY:ANGEBOT Müller\nCATEGORIES:ANGEBOT")
         .await;
     server
-        .put("b", "SUMMARY:Hansen Fichte\nCATEGORIES:angebot,Privat")
+        .put("b", "SUMMARY:Thomsen Fichte\nCATEGORIES:angebot,Privat")
         .await;
     server.put("c", "SUMMARY:TERMIN Petersen").await;
     let mut board = server.board(&[]);
@@ -727,7 +754,7 @@ async fn columns_are_created_reordered_renamed_and_removed() {
         .unwrap();
     assert_eq!(
         titles(&view, Some("ANGEBOT")),
-        ["ANGEBOT Müller", "Hansen Fichte"]
+        ["ANGEBOT Müller", "Thomsen Fichte"]
     );
     assert_eq!(card(&view, "TERMIN Petersen").task.tags, ["Termin"]);
     assert_eq!(view.suggestions, ["Privat"]);
@@ -742,10 +769,10 @@ async fn columns_are_created_reordered_renamed_and_removed() {
     assert_eq!(view.columns, ["Termin", "OFFERTE"]);
     assert_eq!(
         titles(&view, Some("OFFERTE")),
-        ["OFFERTE Müller", "Hansen Fichte"]
+        ["OFFERTE Müller", "Thomsen Fichte"]
     );
     assert_eq!(
-        card(&view, "Hansen Fichte").task.tags,
+        card(&view, "Thomsen Fichte").task.tags,
         ["OFFERTE", "Privat"]
     );
     // A column is one word of letters: its keyword must be readable back.
@@ -761,7 +788,7 @@ async fn columns_are_created_reordered_renamed_and_removed() {
 
     // Removing a column leaves the tasks alone; the tag is a suggestion again.
     let view = board.set_columns(&names(&["Termin"])).await.unwrap();
-    assert_eq!(card(&view, "Hansen Fichte").column, None);
+    assert_eq!(card(&view, "Thomsen Fichte").column, None);
     assert_eq!(view.suggestions, ["OFFERTE", "Privat"]);
 }
 
@@ -773,7 +800,7 @@ async fn a_column_named_like_a_tag_in_use_takes_that_tag_from_no_task() {
         .put("a", "SUMMARY:ANGEBOT Müller\nCATEGORIES:Privat,ANGEBOT")
         .await;
     let tagged = server
-        .put("b", "SUMMARY:Hansen Fichte\nCATEGORIES:Privat")
+        .put("b", "SUMMARY:Thomsen Fichte\nCATEGORIES:Privat")
         .await;
     drop(server.board(&["ANGEBOT"]));
     let mut board = proxy.board(&server);
@@ -791,7 +818,7 @@ async fn a_column_named_like_a_tag_in_use_takes_that_tag_from_no_task() {
         .unwrap();
     // The late task got its stage's tag; the column itself wrote nothing.
     assert_eq!(proxy.puts(), std::slice::from_ref(&late));
-    assert_eq!(titles(&view, Some("Privat")), ["Hansen Fichte"]);
+    assert_eq!(titles(&view, Some("Privat")), ["Thomsen Fichte"]);
     assert_eq!(
         titles(&view, Some("ANGEBOT")),
         ["ANGEBOT Müller", "ANGEBOT Petersen"]
@@ -871,10 +898,10 @@ async fn a_load_writes_only_what_rule_1_demands_and_a_second_load_writes_nothing
         .await;
     let no_column = server.put("b", "SUMMARY:RECHNUNG Schmidt").await;
     let agrees = server
-        .put("c", "SUMMARY:TERMIN Clausen\nCATEGORIES:TERMIN")
+        .put("c", "SUMMARY:TERMIN Lorenzen\nCATEGORIES:TERMIN")
         .await;
     let no_keyword = server
-        .put("d", "SUMMARY:Hansen Fichte\nCATEGORIES:ANFRAGE")
+        .put("d", "SUMMARY:Thomsen Fichte\nCATEGORIES:ANFRAGE")
         .await;
     let done = server
         .put(
@@ -954,10 +981,10 @@ async fn a_task_changed_elsewhere_while_mirroring_is_left_for_the_next_load() {
     let server = Server::start();
     let proxy = Proxy::start(&server).await;
     let raced = server
-        .put("raced", "SUMMARY:ANGEBOT Hansen\nCATEGORIES:ANFRAGE")
+        .put("raced", "SUMMARY:ANGEBOT Thomsen\nCATEGORIES:ANFRAGE")
         .await;
     let calm = server
-        .put("calm", "SUMMARY:TERMIN Clausen\nCATEGORIES:ANFRAGE")
+        .put("calm", "SUMMARY:TERMIN Lorenzen\nCATEGORIES:ANFRAGE")
         .await;
     drop(server.board(&COLUMNS));
     // Between the board's listing and its write, someone adds a note.
@@ -965,7 +992,7 @@ async fn a_task_changed_elsewhere_while_mirroring_is_left_for_the_next_load() {
         &raced,
         calendar(
             "raced",
-            "SUMMARY:ANGEBOT Hansen\nCATEGORIES:ANFRAGE\nDESCRIPTION:Rückruf am Montag",
+            "SUMMARY:ANGEBOT Thomsen\nCATEGORIES:ANFRAGE\nDESCRIPTION:Rückruf am Montag",
         ),
     );
     let mut board = proxy.board(&server);
@@ -975,7 +1002,7 @@ async fn a_task_changed_elsewhere_while_mirroring_is_left_for_the_next_load() {
         .await
         .expect("a conflict does not stop the load");
 
-    assert_eq!(card(&view, "TERMIN Clausen").task.tags, ["TERMIN"]);
+    assert_eq!(card(&view, "TERMIN Lorenzen").task.tags, ["TERMIN"]);
     assert!(server.held(&[&calm]).await[0].contains("CATEGORIES:TERMIN"));
     let held = server.held(&[&raced]).await.remove(0);
     assert!(held.contains("Rückruf am Montag"), "{held}");
@@ -983,9 +1010,9 @@ async fn a_task_changed_elsewhere_while_mirroring_is_left_for_the_next_load() {
 
     // The next load mirrors it, over the other client's version.
     let view = board.load().await.unwrap();
-    let hansen = card(&view, "ANGEBOT Hansen");
-    assert_eq!(hansen.task.tags, ["ANGEBOT"]);
-    assert_eq!(hansen.task.note, "Rückruf am Montag");
+    let thomsen = card(&view, "ANGEBOT Thomsen");
+    assert_eq!(thomsen.task.tags, ["ANGEBOT"]);
+    assert_eq!(thomsen.task.note, "Rückruf am Montag");
     assert!(
         server.held(&[&raced]).await[0].contains("CATEGORIES:ANGEBOT"),
         "the skipped task was not mirrored on the next load"
@@ -1081,4 +1108,275 @@ async fn one_run_talks_to_the_server_over_one_connection() {
     let view = session.board().unwrap().load().await.unwrap();
     assert_eq!(titles(&view, None), ["Säge warten"]);
     assert_eq!(proxy.connections(), 1);
+}
+
+// ── Contacts: read from the address books, linked on the task ──────────────
+
+const KIM: &str = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:kim\r\nFN:Kim Petersen\r\n\
+                   N:Petersen;Kim;;;\r\nORG:Hof Petersen\r\nTEL;TYPE=CELL:+49 151 2345678\r\n\
+                   EMAIL;TYPE=WORK:kim@example.org\r\n\
+                   ADR;TYPE=HOME:;;Am Anger 4a;Lindenau;;12345;\r\n\
+                   NOTE:Hund auf dem Hof\r\nX-FOREIGN:kept\r\nEND:VCARD\r\n";
+const JO: &str = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:jo\r\nFN:Jo Thomsen\r\n\
+                  N:Thomsen;Jo;;;\r\nEMAIL:jo@example.org\r\nEND:VCARD\r\n";
+
+/// What the server holds at `href`, whatever kind of object it is: a plain
+/// GET, as `demo:demo`. `None` where nothing is.
+async fn get(server: &Server, href: &str) -> Option<String> {
+    let request = http::Request::get(format!("{}{href}", server.url.trim_end_matches('/')))
+        .header(http::header::AUTHORIZATION, "Basic ZGVtbzpkZW1v")
+        .body(String::new())
+        .unwrap();
+    let reply = net::send(&net::client().unwrap(), request).await.unwrap();
+    reply
+        .status
+        .is_success()
+        .then(|| String::from_utf8(reply.body).unwrap())
+}
+
+async fn raw(server: &Server, href: &str) -> String {
+    get(server, href)
+        .await
+        .unwrap_or_else(|| panic!("nothing at {href}"))
+}
+
+#[tokio::test]
+async fn contacts_are_found_in_the_address_books_and_linked_on_the_task() {
+    let server = Server::start();
+    let book = server.book("Kontakte").await;
+    let kim = format!("{book}kim.vcf");
+    server.store(&kim, KIM, "text/vcard").await;
+    server
+        .store(&format!("{book}jo.vcf"), JO, "text/vcard")
+        .await;
+    let kept = raw(&server, &kim).await;
+    let mut board = server.board(&["ANFRAGE"]);
+    board.load().await.unwrap();
+
+    // Found by a part of the name, the organisation, the address or the
+    // number, whatever the case; one letter finds nobody.
+    let found = |people: Vec<davboard::vcard::Person>| -> Vec<String> {
+        people.into_iter().map(|person| person.name).collect()
+    };
+    for text in ["peter", "HOF", "kim@", "2345"] {
+        let people = board.search_contacts(text).await.unwrap();
+        assert_eq!(found(people), ["Kim Petersen"], "searching {text:?}");
+    }
+    let both = board.search_contacts("example.org").await.unwrap();
+    assert_eq!(found(both.clone()), ["Jo Thomsen", "Kim Petersen"]);
+    assert_eq!(found(board.search_contacts("k").await.unwrap()), [""; 0]);
+    assert_eq!(
+        found(board.search_contacts("nobody").await.unwrap()),
+        [""; 0]
+    );
+
+    // What is found says how to reach them, and where the card lies.
+    let person = both.into_iter().find(|p| p.name == "Kim Petersen").unwrap();
+    let address = format!("{}{kim}", server.url.trim_end_matches('/'));
+    assert_eq!(person.href, address);
+    assert_eq!(person.org, "Hof Petersen");
+    assert_eq!(person.phones[0].value, "+49 151 2345678");
+    assert_eq!(person.addresses, ["Am Anger 4a, 12345 Lindenau"]);
+
+    // Linking writes one line on the task, in the standard's own shape. A
+    // path on this server is stored as the whole address.
+    let view = board
+        .create(NewCard {
+            title: "ANFRAGE Petersen Weide".into(),
+            ..NewCard::default()
+        })
+        .await
+        .unwrap();
+    let made = card(&view, "ANFRAGE Petersen Weide").clone();
+    let link = Changes {
+        contacts: Some(vec![ContactRef {
+            name: "Kim Petersen".into(),
+            href: kim.clone(),
+        }]),
+        ..Changes::default()
+    };
+    let view = board.edit(&made.href, &made.etag, &link).await.unwrap();
+    let linked = card(&view, "ANFRAGE Petersen Weide").clone();
+    assert_eq!(linked.task.contacts[0].href, address);
+    assert_eq!(view.people[&address], person);
+    assert!(view.problems.is_empty(), "{:?}", view.problems);
+    let line = format!("CONTACT;ALTREP=\"{address}\":Kim Petersen");
+    let stored = Item::parse(&raw(&server, &made.href).await).unwrap();
+    assert!(
+        stored.logical_lines().contains(&line),
+        "{:?}",
+        stored.logical_lines()
+    );
+
+    // Another board reads the link and the contact behind it.
+    let again = server.board_reusing_settings().load().await.unwrap();
+    assert_eq!(again.people[&address].name, "Kim Petersen");
+
+    // The address book was read and nothing else: the card is as it was.
+    assert_eq!(raw(&server, &kim).await, kept);
+
+    // A contact deleted elsewhere leaves the name the link carries, and no
+    // complaint: the board still shows whom the task is for.
+    server
+        .other_client()
+        .request(Delete::new(&kim).force())
+        .await
+        .unwrap();
+    let gone = server.board_reusing_settings().load().await.unwrap();
+    assert!(gone.people.is_empty());
+    assert!(gone.problems.is_empty(), "{:?}", gone.problems);
+    assert_eq!(
+        card(&gone, "ANFRAGE Petersen Weide").task.contacts[0].name,
+        "Kim Petersen"
+    );
+
+    // Unlinking takes the line away again.
+    let unlink = Changes {
+        contacts: Some(Vec::new()),
+        ..Changes::default()
+    };
+    board
+        .edit(&linked.href, &linked.etag, &unlink)
+        .await
+        .unwrap();
+    assert!(!raw(&server, &made.href).await.contains("CONTACT"));
+}
+
+#[tokio::test]
+async fn an_account_without_an_address_book_says_so_and_the_board_still_loads() {
+    let server = Server::start();
+    let mut board = server.board(&["ANFRAGE"]);
+    let view = board.load().await.unwrap();
+    assert!(view.problems.is_empty(), "{:?}", view.problems);
+    match board.search_contacts("kim").await {
+        Err(BoardError::Invalid(message)) => assert!(message.contains("address book")),
+        other => panic!("{other:?}"),
+    }
+}
+
+// ── Appointments: made in a calendar, linked from the event ────────────────
+
+#[tokio::test]
+async fn an_appointment_is_made_in_the_chosen_calendar_read_back_and_deleted() {
+    let server = Server::start();
+    let calendar = server
+        .calendar("Termine", &[CalendarComponent::VEvent])
+        .await;
+    let mut board = server.board(&["TERMIN"]);
+    let view = board
+        .create(NewCard {
+            title: "TERMIN Thomsen Fichte".into(),
+            ..NewCard::default()
+        })
+        .await
+        .unwrap();
+    let task = card(&view, "TERMIN Thomsen Fichte").clone();
+    let before = raw(&server, &task.href).await;
+    let new = NewEvent {
+        start: "2026-12-10T08:00Z".into(),
+        end: "2026-12-10T11:00Z".into(),
+        location: "Am Anger 4a, 12345 Lindenau".into(),
+    };
+
+    // No calendar is chosen yet, and a task list is none.
+    assert!(matches!(
+        board.schedule(&task.href, &new).await,
+        Err(BoardError::Invalid(_))
+    ));
+    assert!(matches!(
+        board.set_calendar(Some(&server.list)).await,
+        Err(BoardError::Invalid(_))
+    ));
+    let offered = board.calendars().await.unwrap();
+    assert_eq!(offered.len(), 1, "{offered:?}");
+    assert_eq!(offered[0].href, calendar);
+    let view = board.set_calendar(Some(&calendar)).await.unwrap();
+    assert_eq!(view.calendar.as_deref(), Some(calendar.as_str()));
+
+    // The appointment names the task; the task itself is not written.
+    let view = board.schedule(&task.href, &new).await.unwrap();
+    let made = view.events[&task.task.uid][0].clone();
+    assert_eq!(made.title, "TERMIN Thomsen Fichte");
+    assert_eq!(made.start, "2026-12-10T08:00:00Z");
+    assert_eq!(made.end.as_deref(), Some("2026-12-10T11:00:00Z"));
+    assert_eq!(made.location, "Am Anger 4a, 12345 Lindenau");
+    assert!(made.href.starts_with(&calendar), "{}", made.href);
+    assert_eq!(raw(&server, &task.href).await, before);
+    let stored = Item::parse_event(&raw(&server, &made.href).await).unwrap();
+    assert!(
+        stored
+            .logical_lines()
+            .contains(&format!("RELATED-TO:{}", task.task.uid))
+    );
+
+    // An event of the calendar that names no task is none of the board's.
+    let own = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//other client//EN\r\n\
+               BEGIN:VEVENT\r\nUID:zahnarzt\r\nDTSTAMP:20261201T080000Z\r\n\
+               DTSTART:20261210T090000Z\r\nSUMMARY:Zahnarzt\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let dentist = format!("{calendar}zahnarzt.ics");
+    server.store(&dentist, own, "text/calendar").await;
+
+    // The phone moves the appointment: the board shows what it says now,
+    // and the calendar this list uses is remembered.
+    let moved = raw(&server, &made.href)
+        .await
+        .replace("DTSTART:20261210T080000Z", "DTSTART:20261211T080000Z")
+        .replace("DTEND:20261210T110000Z", "DTEND:20261211T093000Z");
+    let put = PutResource::new(&made.href).update(moved, "text/calendar", made.etag.clone());
+    server.other_client().request(put).await.unwrap();
+    let mut second = server.board_reusing_settings();
+    let view = second.load().await.unwrap();
+    assert_eq!(view.calendar.as_deref(), Some(calendar.as_str()));
+    let events = &view.events[&task.task.uid];
+    assert_eq!(view.events.len(), 1, "{:?}", view.events);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].start, "2026-12-11T08:00:00Z");
+    assert_eq!(events[0].end.as_deref(), Some("2026-12-11T09:30:00Z"));
+
+    // The first board still holds the event as it made it, so its delete
+    // is refused; the one that read the move deletes it.
+    assert!(matches!(
+        board.unschedule(&made.href, &made.etag).await,
+        Err(BoardError::Conflict)
+    ));
+    let current = events[0].clone();
+    let view = second
+        .unschedule(&current.href, &current.etag)
+        .await
+        .unwrap();
+    assert!(view.events.is_empty());
+    assert_eq!(get(&server, &made.href).await, None);
+    assert!(raw(&server, &dentist).await.contains("SUMMARY:Zahnarzt"));
+
+    // Without the calendar the board shows no appointments and says nothing.
+    let view = second.set_calendar(None).await.unwrap();
+    assert_eq!(view.calendar, None);
+    assert_eq!(view.problems, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_calendar_that_went_away_leaves_the_board_with_its_cards_and_a_sentence() {
+    let server = Server::start();
+    let calendar = server
+        .calendar("Termine", &[CalendarComponent::VEvent])
+        .await;
+    let mut board = server.board(&["TERMIN"]);
+    board
+        .create(NewCard {
+            title: "TERMIN Thomsen Fichte".into(),
+            ..NewCard::default()
+        })
+        .await
+        .unwrap();
+    board.set_calendar(Some(&calendar)).await.unwrap();
+    server
+        .other_client()
+        .request(Delete::new(&calendar).force())
+        .await
+        .unwrap();
+
+    let view = server.board_reusing_settings().load().await.unwrap();
+    assert_eq!(titles(&view, Some("TERMIN")), ["TERMIN Thomsen Fichte"]);
+    assert_eq!(view.problems.len(), 1, "{:?}", view.problems);
+    assert!(view.problems[0].contains("appointments"));
 }

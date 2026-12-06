@@ -3,11 +3,13 @@
 python -m davboard serve            an empty task list; prints one line,
                                     ``READY <url> <list path>``, and runs
                                     until its standard input closes
-python -m davboard demo -- <cmd>    two task lists with sample tasks and a
-                                    settings directory with their columns;
-                                    runs <cmd> with the board's
-                                    environment pointing at both, and
-                                    stops when <cmd> ends
+python -m davboard demo -- <cmd>    two task lists with sample tasks, an
+                                    address book the tasks link to, a
+                                    calendar with an appointment, and a
+                                    settings directory with the lists'
+                                    columns; runs <cmd> with the board's
+                                    environment pointing at all of it,
+                                    and stops when <cmd> ends
 """
 
 import contextlib
@@ -33,8 +35,21 @@ def serve() -> int:
 def demo(command: list[str]) -> int:
     with testserver.running() as server:
         today = date.today()
-        for name, calendar in samples.calendars(today):
+        server.make_book(name="Kontakte")
+        addresses = {
+            person.key: server.put_contact(name, card)
+            for person, (name, card) in zip(samples.PEOPLE, samples.vcards(), strict=True)
+        }
+        people = {person.key: person for person in samples.PEOPLE}
+        contacts = {
+            number: samples.contact_line(people[key], addresses[key])
+            for number, key in samples.LINKED.items()
+        }
+        for name, calendar in samples.calendars(today, contacts=contacts):
             server.put(name, calendar)
+        server.make_calendar(name="Termine")
+        name, event = samples.appointment(today)
+        server.put(name, event, testserver.CALENDAR_PATH)
         folder, title, colour, columns = samples.PRIVATE_LIST
         private = f"/{testserver.USER}/{folder}/"
         server.make_list(private, title, colour)
@@ -47,7 +62,10 @@ def demo(command: list[str]) -> int:
             json.dumps(
                 {
                     "lists": {
-                        testserver.LIST_PATH.rstrip("/"): {"columns": DEMO_COLUMNS},
+                        testserver.LIST_PATH.rstrip("/"): {
+                            "columns": DEMO_COLUMNS,
+                            "calendar": testserver.CALENDAR_PATH,
+                        },
                         private.rstrip("/"): {"columns": columns},
                     }
                 }

@@ -2,7 +2,7 @@
 //!
 //! The properties written here are the only ones the tool owns: `SUMMARY`,
 //! `DESCRIPTION`, `DUE`, `STATUS` with `COMPLETED` and `PERCENT-COMPLETE`,
-//! `CATEGORIES`, `X-APPLE-SORT-ORDER`, and the bookkeeping stamps
+//! `CATEGORIES`, `CONTACT`, `X-APPLE-SORT-ORDER`, and the bookkeeping stamps
 //! `LAST-MODIFIED` and `DTSTAMP` that every writer owes. `DTSTART` follows
 //! `DUE` only where it was its copy, which is how Apple Reminders writes it.
 
@@ -15,6 +15,19 @@ use crate::ical::{self, Item};
 /// it, Nextcloud Tasks and Tasks.org read and write it, smaller comes first.
 pub const SORT_ORDER: &str = "X-APPLE-SORT-ORDER";
 
+/// Who a task is about: a `CONTACT` line (RFC 5545, 3.8.4.2). Its text is
+/// the name, and its `ALTREP` parameter the address of the vCard in an
+/// address book — the standard's own way to point at one.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ContactRef {
+    pub name: String,
+    /// The vCard's address; empty for a contact another client wrote as
+    /// text alone.
+    #[serde(default)]
+    pub href: String,
+}
+
 /// What the board shows of a task.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Task {
@@ -26,6 +39,8 @@ pub struct Task {
     pub due: Option<String>,
     pub completed: bool,
     pub tags: Vec<String>,
+    /// The people the task is about, in the order they were linked.
+    pub contacts: Vec<ContactRef>,
     pub sort: i64,
     /// When the task last changed, `YYYY-MM-DDTHH:MM:SSZ`; empty where the
     /// item carries no stamp.
@@ -42,6 +57,8 @@ pub struct Changes {
     /// `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM[:SS]Z`, or the empty string for none.
     pub due: Option<String>,
     pub tags: Option<Vec<String>>,
+    /// All of the task's contacts; an empty list unlinks every one.
+    pub contacts: Option<Vec<ContactRef>>,
     pub completed: Option<bool>,
     pub sort: Option<i64>,
 }
@@ -85,6 +102,17 @@ impl Task {
                 .and_then(|(params, value)| read_due(&params, &value)),
             completed: status.as_deref() == Some("COMPLETED") || item.first("COMPLETED").is_some(),
             tags,
+            contacts: item
+                .all("CONTACT")
+                .iter()
+                .map(|line| {
+                    let prop = ical::split(line);
+                    ContactRef {
+                        name: ical::unescape(prop.value),
+                        href: ical::param(prop.params, "ALTREP").unwrap_or_default(),
+                    }
+                })
+                .collect(),
             sort: sort_order(item),
             modified: ["LAST-MODIFIED", "DTSTAMP", "CREATED"]
                 .iter()
@@ -142,7 +170,9 @@ pub fn default_sort(stamp: &str) -> Option<i64> {
     Some(seconds - APPLE_EPOCH)
 }
 
-fn read_due(params: &str, value: &str) -> Option<String> {
+/// A `DUE` or `DTSTART` value as the API speaks it: a day, an instant in UTC,
+/// or a wall-clock time whose zone this machine does not know.
+pub(crate) fn read_due(params: &str, value: &str) -> Option<String> {
     let digits = |from: usize, to: usize| value.get(from..to).filter(|s| is_digits(s));
     let day = format!("{}-{}-{}", digits(0, 4)?, digits(4, 6)?, digits(6, 8)?);
     if value.len() == 8 {
@@ -171,7 +201,7 @@ fn is_digits(text: &str) -> bool {
 }
 
 /// Turns the API's due value into `(params, value)` of a `DUE` line.
-fn write_due(due: &str) -> Result<(&'static str, String), Invalid> {
+pub(crate) fn write_due(due: &str) -> Result<(&'static str, String), Invalid> {
     let invalid = || Invalid(format!("not a due date: {due}"));
     let bytes = due.as_bytes();
     let shaped = |pattern: &str| {
@@ -196,6 +226,25 @@ fn write_due(due: &str) -> Result<(&'static str, String), Invalid> {
         "",
         format!("{}T{}{}{seconds}Z", day(), &due[11..13], &due[14..16]),
     ))
+}
+
+/// A contact as `(params, value)` of a `CONTACT` line.
+fn contact_line(contact: &ContactRef) -> Result<(String, String), Invalid> {
+    let name = contact.name.trim();
+    if name.is_empty() {
+        return Err(Invalid("a contact needs a name".into()));
+    }
+    let href = contact.href.trim();
+    if href.is_empty() {
+        return Ok((String::new(), ical::escape(name)));
+    }
+    // The address stands between quotes in the parameter, and a parameter
+    // value holds no quote and no control character (RFC 5545, 3.1).
+    let web = href.starts_with("https://") || href.starts_with("http://");
+    if !web || href.chars().any(|c| c == '"' || c.is_control()) {
+        return Err(Invalid(format!("not the address of a contact: {href}")));
+    }
+    Ok((format!("ALTREP=\"{href}\""), ical::escape(name)))
 }
 
 /// Applies `changes` to `item`; true when the item differs afterwards.
@@ -243,6 +292,13 @@ pub fn apply(item: &mut Item, changes: &Changes, now: &str) -> Result<bool, Inva
         } else {
             item.set("CATEGORIES", "", &tags.join(","));
         }
+    }
+    if let Some(contacts) = &changes.contacts {
+        let lines = contacts
+            .iter()
+            .map(contact_line)
+            .collect::<Result<Vec<_>, _>>()?;
+        item.set_all("CONTACT", &lines);
     }
     if let Some(completed) = changes.completed {
         let was = Task::read(item).completed;
@@ -452,5 +508,64 @@ mod tests {
         apply(&mut item, &clear, NOW).unwrap();
         assert_eq!(item.first("DESCRIPTION"), None);
         assert_eq!(item.first("CATEGORIES"), None);
+    }
+
+    #[test]
+    fn contacts_are_contact_lines_with_the_vcard_as_altrep() {
+        let mut item = todo("UID:1\nSUMMARY:x\nCONTACT:Jim Dolittle\\, ABC Industries");
+        // A contact another client wrote as text is shown, without an address.
+        assert_eq!(
+            Task::read(&item).contacts,
+            [ContactRef {
+                name: "Jim Dolittle, ABC Industries".into(),
+                href: String::new(),
+            }]
+        );
+
+        let kim = ContactRef {
+            name: "Kim Petersen; Hof".into(),
+            href: "https://dav.example.org/books/kim/a%20b.vcf".into(),
+        };
+        let linked = Changes {
+            contacts: Some(vec![kim.clone()]),
+            ..Changes::default()
+        };
+        assert!(apply(&mut item, &linked, NOW).unwrap());
+        assert_eq!(
+            item.all("CONTACT"),
+            ["CONTACT;ALTREP=\"https://dav.example.org/books/kim/a%20b.vcf\":Kim Petersen\\; Hof"]
+        );
+        assert_eq!(Task::read(&item).contacts, [kim]);
+        // The same list again changes nothing, stamps included.
+        assert!(!apply(&mut item, &linked, "20270101T000000Z").unwrap());
+
+        let none = Changes {
+            contacts: Some(Vec::new()),
+            ..Changes::default()
+        };
+        assert!(apply(&mut item, &none, NOW).unwrap());
+        assert_eq!(item.all("CONTACT"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn refuses_a_contact_without_a_name_or_with_an_address_that_is_none() {
+        let mut item = todo("UID:1\nSUMMARY:x");
+        let with = |name: &str, href: &str| Changes {
+            contacts: Some(vec![ContactRef {
+                name: name.into(),
+                href: href.into(),
+            }]),
+            ..Changes::default()
+        };
+        assert!(apply(&mut item, &with(" ", ""), NOW).is_err());
+        for bad in [
+            "/books/kim/a.vcf",
+            "javascript:alert(1)",
+            "https://dav.example.org/a\".vcf",
+            "https://dav.example.org/a\n.vcf",
+        ] {
+            assert!(apply(&mut item, &with("Kim", bad), NOW).is_err(), "{bad:?}");
+        }
+        assert_eq!(item.all("CONTACT"), Vec::<String>::new());
     }
 }

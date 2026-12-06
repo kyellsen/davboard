@@ -1,12 +1,22 @@
 <script lang="ts">
-  import type { Card } from './api';
+  import type { Appointment, Card, Person } from './api';
+  import { firstOfEach, noteChips, personChips } from './chips';
   import { label } from './due';
+  import { current, label as eventLabel } from './events';
   import { language, t } from './i18n.svelte';
   import Icon from './Icon.svelte';
   import { labels } from './lanes';
+  import LinkChip from './LinkChip.svelte';
+
+  /** How many links of a note a card shows; the dialog has them all. */
+  const NOTE_LINKS = 3;
 
   type Props = {
     card: Card;
+    /** The contacts the board's cards link to, by the address of the link. */
+    people: Record<string, Person>;
+    /** The appointments made from this card, the earliest first. */
+    events: Appointment[];
     /** The title is being typed in place. */
     typing: boolean;
     ontoggle: () => void;
@@ -17,9 +27,24 @@
     /** Open the dialog with everything else: note, due date, tags. */
     ondetails: () => void;
   };
-  let { card, typing, ontoggle, onsave, oncancel, ondetails }: Props = $props();
+  let { card, people, events, typing, ontoggle, onsave, oncancel, ondetails }: Props = $props();
 
   const due = $derived(label(card.due, new Date(), language.current));
+  /** The next appointment that is not over, and when it is. */
+  const appointment = $derived(current(events, new Date()));
+  const when = $derived(appointment ? eventLabel(appointment, new Date(), language.current) : null);
+  /**
+   * One click to the first contact the address book knows: call, write, find
+   * the way. Then the links of the note. The dialog has every one of them.
+   */
+  const reach = $derived.by(() => {
+    const person = card.contacts.map((contact) => people[contact.href]).find(Boolean);
+    return person ? firstOfEach(personChips(person)) : [];
+  });
+  // An address the contact already offers is not shown a second time.
+  const noted = $derived(
+    noteChips(card.note).filter((chip) => !reach.some((other) => other.href === chip.href)),
+  );
   /**
    * The keyword is not repeated in front of the title: in a column it is what
    * the column head says, and elsewhere the tags carry it (stage rule 1). Only
@@ -105,14 +130,40 @@
   {#if card.note}
     <div class="note">{card.note.split('\n')[0]}</div>
   {/if}
-  {#if due || labels(card).length}
+  {#if due || when || labels(card).length || card.contacts.length}
     <div class="meta">
       {#if due}
         <span class="due {card.completed ? 'later' : due.state}">
           <Icon name="calendar" />{due.text}
         </span>
       {/if}
+      {#if appointment && when}
+        <span
+          class="when {card.completed ? 'past' : when.state}"
+          title={[t('appointment', { when: when.text }), appointment.location]
+            .filter(Boolean)
+            .join(' · ')}
+        >
+          <Icon name="clock" />{when.text}
+        </span>
+      {/if}
       {#each labels(card) as tag (tag)}<span class="tag">{tag}</span>{/each}
+      {#each card.contacts as contact (contact.href + contact.name)}
+        <span class="who"><Icon name="person" />{contact.name}</span>
+      {/each}
+    </div>
+  {/if}
+  {#if reach.length || noted.length}
+    <div class="reach">
+      {#each reach as chip (chip.href)}
+        <LinkChip kind={chip.kind} href={chip.href} title={chip.title} />
+      {/each}
+      {#each noted.slice(0, NOTE_LINKS) as chip (chip.href)}
+        <LinkChip kind={chip.kind} href={chip.href} text={chip.text} title={chip.title} />
+      {/each}
+      {#if noted.length > NOTE_LINKS}
+        <span class="more">+{noted.length - NOTE_LINKS}</span>
+      {/if}
     </div>
   {/if}
 </div>
@@ -216,7 +267,20 @@
     font-size: 0.8em;
     cursor: pointer;
   }
+  .reach {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+    margin-top: 0.4rem;
+    font-size: 0.8em;
+  }
+  .more {
+    color: var(--muted);
+  }
   .due,
+  .when,
+  .who,
   .tag {
     display: inline-flex;
     align-items: center;
@@ -227,9 +291,23 @@
     color: var(--chip-text);
     --icon: 1em;
   }
-  .due.today {
+  .due.today,
+  .when.today {
     background: color-mix(in srgb, var(--today) 16%, transparent);
     color: var(--today);
+  }
+  /* An appointment is a fact, not a deadline: it stands out, and never in red. */
+  .when.later {
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+  }
+  .when.past {
+    color: var(--muted);
+  }
+  .who {
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
   }
   .due.overdue {
     background: color-mix(in srgb, var(--danger) 14%, transparent);

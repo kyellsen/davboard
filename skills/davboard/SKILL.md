@@ -12,7 +12,9 @@ description: >-
   Karte, Spalte, Spalten, ANFRAGE, ANGEBOT, TERMIN, RECHNUNG, Anfrage
   anlegen, Angebot offen, in welche Spalte, verschieben, erledigt, erledigen,
   abhaken, fällig, was steht an, was ist offen, Nextcloud Tasks, Nextcloud
-  Aufgaben, CalDAV, VTODO.
+  Aufgaben, CalDAV, VTODO. Also links a card to a contact of the address
+  book and makes an appointment for it in the calendar: Kontakt verknüpfen,
+  Kunde zur Karte, Termin anlegen, Termin eintragen, terminieren.
 ---
 
 # The board on the task list
@@ -58,9 +60,15 @@ davboard columns                  # the columns in order, and tags that could be
 
 A card: `uid` (its id for every other command), `title`, `note`, `due`
 (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`, or null), `completed`, `tags`,
-`column` (null: no column), `keyword`, `modified` (the last change, UTC),
-`etag`. Cards come in the list's manual order, completed ones after the open
-ones.
+`contacts` (`name`, `href`), `column` (null: no column), `keyword`,
+`modified` (the last change, UTC), `etag`. Cards come in the list's manual
+order, completed ones after the open ones.
+
+Beside `cards`, the answer carries `people` — the linked contacts as the
+address book has them now: `name`, `org`, `phones`, `emails`, `addresses`,
+`urls` —, `events` — the appointments by the card's `uid`, the earliest
+first —, `calendar` and `problems`: sentences about what could not be read
+beside the tasks. Report a problem; the cards are complete all the same.
 
 `davboard lists` shows the account's task lists (`href`, `name`, `color`,
 `chosen`). Every list has its own columns; `davboard use <name>` switches
@@ -90,6 +98,37 @@ Each answers with the card, or the columns, as it is afterwards. Take the
 Pass `--if-etag <etag>` to `edit`, `move`, `complete`, `reopen` or `delete`
 when the change rests on what you read a while ago: it is refused (exit 5)
 if the card changed since. Read again and decide again; nothing is merged.
+
+## Contacts and appointments
+
+```bash
+davboard contacts thomsen                         # search the address books: name, organisation, mail, number
+davboard edit <uid> --add-contact <href>         # link the card to that contact
+davboard edit <uid> --remove-contact <href or name>
+davboard calendars                               # the calendars an appointment can be made in
+davboard calendars use Termine                   # this list's appointments go here; `calendars clear` chooses none
+davboard schedule <uid> --start 2027-02-03T08:00:00Z --end 2027-02-03T10:30:00Z --location "Hofweg 2, Lindenau"
+davboard schedule <uid> --start 2027-02-03       # a whole day; --end is its last day
+davboard unschedule <event uid>                  # ask first
+```
+
+Take a contact's `href` from `davboard contacts`; never build one. A search
+of several hits is a question to the user, not a guess. The address book is
+only read: no command changes a contact, and none is to be changed for the
+board's sake by other means.
+
+An appointment is an event in the user's calendar. Times are UTC (`…Z`):
+convert from the user's local time before you pass them, and say the local
+time when you report. Without `--end` it lasts an hour, or the one day. If
+no calendar is chosen (`calendar` is null, exit 7), show `davboard
+calendars` and ask which one — it is chosen once per list. The board never
+changes an appointment; to move one, `unschedule` it and `schedule` it anew,
+or leave that to the calendar. **`unschedule` deletes the event for every
+device: ask the user first**, naming its title and start.
+
+A note may hold links the board turns into buttons: a web address, a mail
+address, `tel:…`, `geo:…`, and `mid:<Message-ID>` for one mail. Put the link
+of the mail a task came from into its note that way.
 
 ## Delete — ask first
 

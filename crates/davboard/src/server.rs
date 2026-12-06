@@ -33,6 +33,7 @@ use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard};
 
 use crate::{
     board::{Board, BoardError, NewCard, View},
+    event::NewEvent,
     login::{self, Flow},
     net,
     session::{OpenError, Session, blocking},
@@ -141,6 +142,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/tasks/move", post(move_card))
         .route("/columns", put(set_columns))
         .route("/columns/rename", post(rename_column))
+        .route("/contacts/search", post(search_contacts))
+        .route("/calendars", get(calendars))
+        .route("/calendar", put(set_calendar))
+        .route("/events", post(schedule).delete(unschedule))
         .layer(middleware::from_fn_with_state(app.clone(), guard_api));
     Router::new()
         .nest("/api", api)
@@ -272,6 +277,27 @@ struct Columns {
 struct Rename {
     from: String,
     to: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Search {
+    text: String,
+}
+
+/// The calendar a list's appointments go to, by its path; `null` for none.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Calendar {
+    href: Option<String>,
+}
+
+/// An appointment to make for the card at `href`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Schedule {
+    href: String,
+    event: NewEvent,
 }
 
 // ── Before the board: sign in, choose the list ─────────────────────────
@@ -455,6 +481,42 @@ async fn set_columns(State(app): State<Arc<App>>, Json(body): Json<Columns>) -> 
 async fn rename_column(State(app): State<Arc<App>>, Json(body): Json<Rename>) -> Answer {
     let mut board = app.board().await?;
     Ok(Json(board.rename_column(&body.from, &body.to).await?))
+}
+
+// ── Beside the tasks: contacts and appointments ─────────────────────────
+
+/// The contacts of the account's address books that match what was typed.
+async fn search_contacts(State(app): State<Arc<App>>, Json(body): Json<Search>) -> Told {
+    let mut board = app.board().await?;
+    let found = board.search_contacts(&body.text).await?;
+    Ok(Json(json!({"contacts": found})))
+}
+
+/// The calendars an appointment can be made in, and the one that is chosen.
+async fn calendars(State(app): State<Arc<App>>) -> Told {
+    let board = app.board().await?;
+    let calendars: Vec<Value> = board
+        .calendars()
+        .await?
+        .into_iter()
+        .map(|list| json!({"href": list.href, "name": list.name, "color": list.color}))
+        .collect();
+    Ok(Json(json!({"calendars": calendars})))
+}
+
+async fn set_calendar(State(app): State<Arc<App>>, Json(body): Json<Calendar>) -> Answer {
+    let mut board = app.board().await?;
+    Ok(Json(board.set_calendar(body.href.as_deref()).await?))
+}
+
+async fn schedule(State(app): State<Arc<App>>, Json(body): Json<Schedule>) -> Answer {
+    let mut board = app.board().await?;
+    Ok(Json(board.schedule(&body.href, &body.event).await?))
+}
+
+async fn unschedule(State(app): State<Arc<App>>, Json(event): Json<Delete>) -> Answer {
+    let mut board = app.board().await?;
+    Ok(Json(board.unschedule(&event.href, &event.etag).await?))
 }
 
 /// Serves the embedded frontend; the page itself gets this start's token.

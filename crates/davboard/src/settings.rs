@@ -1,5 +1,6 @@
-//! What the board keeps itself: which tags are columns, in order — per task
-//! list, because switching the list switches the board.
+//! What the board keeps itself: which tags are columns, in order, and which
+//! calendar appointments are made in — per task list, because switching the
+//! list switches the board.
 
 use std::{collections::BTreeMap, fs, io, path::Path};
 
@@ -17,7 +18,7 @@ pub struct Settings {
     /// list that reads the file takes them (`adopt`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub columns: Vec<String>,
-    /// The columns of each list, by the list's path.
+    /// The columns and the calendar of each list, by the list's path.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub lists: BTreeMap<String, ListSettings>,
 }
@@ -26,6 +27,10 @@ pub struct Settings {
 #[serde(default)]
 pub struct ListSettings {
     pub columns: Vec<String>,
+    /// The path of the calendar this list's appointments are made in and
+    /// read from; none until the user picks one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<String>,
 }
 
 /// A list's path as the key it is kept under: without the trailing slash.
@@ -50,14 +55,27 @@ impl Settings {
         let columns = std::mem::take(&mut self.columns);
         self.lists
             .entry(key(list).to_owned())
-            .or_insert(ListSettings { columns });
+            .or_insert(ListSettings {
+                columns,
+                ..ListSettings::default()
+            });
         true
     }
 
-    /// Gives `list` columns of its own.
+    /// Gives `list` columns of its own; its calendar stays.
     pub fn set_columns(&mut self, list: &str, columns: Vec<String>) {
-        self.lists
-            .insert(key(list).to_owned(), ListSettings { columns });
+        self.lists.entry(key(list).to_owned()).or_default().columns = columns;
+    }
+
+    /// The calendar `list` makes its appointments in.
+    #[must_use]
+    pub fn calendar_of(&self, list: &str) -> Option<&str> {
+        self.lists.get(key(list))?.calendar.as_deref()
+    }
+
+    /// Gives `list` a calendar, or takes it away; its columns stay.
+    pub fn set_calendar(&mut self, list: &str, calendar: Option<String>) {
+        self.lists.entry(key(list).to_owned()).or_default().calendar = calendar;
     }
 }
 
@@ -160,6 +178,34 @@ mod tests {
             names(&["ANGEBOT", "ARBEIT"])
         );
         assert_eq!(settings.columns_of("/kim/home/"), names(&[]));
+    }
+
+    #[test]
+    fn a_list_keeps_its_calendar_beside_its_columns() {
+        let names = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let mut settings = Settings::default();
+        settings.set_columns("/kim/work/", names(&["ANGEBOT"]));
+        assert_eq!(settings.calendar_of("/kim/work/"), None);
+        // A file without a calendar is written as it was before there were any.
+        assert_eq!(
+            serde_json::to_string(&settings).unwrap(),
+            r#"{"lists":{"/kim/work":{"columns":["ANGEBOT"]}}}"#
+        );
+
+        settings.set_calendar("/kim/work", Some("/kim/termine/".into()));
+        settings.set_columns("/kim/work/", names(&["ANGEBOT", "TERMIN"]));
+        assert_eq!(settings.calendar_of("/kim/work/"), Some("/kim/termine/"));
+        assert_eq!(
+            settings.columns_of("/kim/work/"),
+            names(&["ANGEBOT", "TERMIN"])
+        );
+
+        settings.set_calendar("/kim/work/", None);
+        assert_eq!(settings.calendar_of("/kim/work/"), None);
+        assert_eq!(
+            settings.columns_of("/kim/work/"),
+            names(&["ANGEBOT", "TERMIN"])
+        );
     }
 
     #[test]

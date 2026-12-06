@@ -12,6 +12,7 @@
 | **v0.1.0** | **First usable board** — one list, columns from tags and titles, create, edit, complete, delete, drag and keyboard, conditional writes | Done, against the test server |
 | **v0.2.0** | **For people and agents** — sign-in through the Nextcloud's own page, the access in the system keyring, every operation as a JSON command, a skill for agents, German and English, the translucent look, a desktop launcher | Done, against the test servers |
 | **v0.3.0** | **Everyday use** — every list of the account in a sidebar, each with its own columns; a click types in a card, an open line adds the next one; each column sorts by hand, due date, title or last change, completed tasks below; Nextcloud's blue with more contrast, larger icons; a layout for a phone-sized window | Done, against the test servers |
+| **v0.3.0** | **People, appointments, links** — the links of a note as buttons; contacts of the account's address books found, linked to a task and shown with call, mail and map; an appointment made from a card in a calendar of the account, shown and deleted | Done, against the test server |
 | **v0.3.x** | **Verified on the real list** — the checks below, each needing a person at the Nextcloud | Open |
 
 ## Not verified yet — needs a person and the Nextcloud
@@ -45,6 +46,19 @@ until someone runs them on the real account:
   Radicale only.
 - **The keyring on GNOME, macOS and Windows.** Checked on KWallet only
   (ARCHITECTURE.md §7).
+- **The address book of a Nextcloud:** sabre/dav's answer to the search —
+  `text-match`, the limit, and only the properties asked for — and to the
+  multiget of linked contacts. Seen on Radicale only (ARCHITECTURE.md §9).
+- **`CONTACT` through the other clients:** do Nextcloud Tasks, Apple
+  Reminders, Thunderbird and Tasks.org keep a `CONTACT` line with its
+  `ALTREP` when they edit the task?
+- **Appointments on a Nextcloud:** the query for events that carry
+  `RELATED-TO`, and whether Nextcloud Calendar and the phones keep that line
+  when the event is moved there (ARCHITECTURE.md §10). If one drops it, the
+  board no longer shows that appointment; the event itself is unharmed.
+- **Where a click on `tel:`, `mid:` and `geo:` goes.** That is the
+  desktop's registration, not the board's; seen on KDE with Thunderbird and
+  KDE Connect only.
 
 ## Not built — TO-BE, nothing below exists
 
@@ -57,9 +71,11 @@ until someone runs them on the real account:
   languages; the reason a rule refused something comes from the binary in
   English, inside a translated sentence. Translating it needs message codes
   between binary and page.
-- **Reading contacts and calendar events** through davboard: a card linked
-  to a contact in the CardDAV address book, a calendar event made from a
-  card.
+- **Moving or renaming an appointment on the board.** Today it is made and
+  deleted there and changed in the calendar (ARCHITECTURE.md §10).
+- **From a mail to a task.** Today the bridge is a `mid:` link pasted into
+  the note. Making a task out of a mail is the mail program's side: an
+  add-on there that calls `davboard add`.
 - **The board on the phone.** The page fits a phone and can be added to its
   home screen, but davboard serves it on `127.0.0.1` of the computer it runs
   on. Reaching it from a phone needs the binary on a machine that is always

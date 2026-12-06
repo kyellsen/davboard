@@ -1,14 +1,19 @@
-//! The CalDAV side: one task list, read and written through `libdav`.
+//! The server side: one task list, read and written through `libdav` — and,
+//! on the same account, the address books a task's contact is looked up in
+//! and the calendar an appointment is made in.
 
-use http::{Request, StatusCode, Uri, response::Parts};
+use http::{Method, Request, StatusCode, Uri, response::Parts};
 use libdav::{
     CalDavClient, Depth, PropertyName,
     caldav::{FindCalendarHomeSet, GetCalendarResources},
+    carddav::{FindAddressBookHomeSet, FindAddressBooks},
     dav::{
         Delete, FindCollections, FoundCollection, Propfind, PutResource, WebDavClient, WebDavError,
+        make_relative_url,
     },
     names,
-    requests::{DavRequest, ParseResponseError},
+    requests::{DavRequest, ParseResponseError, xml_content_type_header},
+    xmlutils::XmlNode,
 };
 use roxmltree::Node;
 use tower_http::auth::AddAuthorization;
@@ -35,40 +40,50 @@ fn is_calendar(node: Node) -> bool {
         .is_some_and(|kind| kind.descendants().any(|n| n.tag_name() == names::CALENDAR))
 }
 
-/// Whether the calendar `node` describes can hold tasks.
-fn holds_tasks(node: Node) -> bool {
+/// The component a task list holds, and the one an appointment calendar
+/// holds.
+const TASKS: &str = "VTODO";
+const EVENTS: &str = "VEVENT";
+
+/// Whether the calendar `node` describes can hold `component`.
+fn holds(node: Node, component: &str) -> bool {
     node.descendants()
         .filter(|node| node.tag_name() == names::COMP)
-        .filter_map(|component| component.attribute("name"))
-        .any(|name| name.eq_ignore_ascii_case("VTODO"))
+        .filter_map(|held| held.attribute("name"))
+        .any(|name| name.eq_ignore_ascii_case(component))
 }
 
-/// The calendars of a calendar home that can hold tasks, in one request.
+/// The calendars of a calendar home that can hold one kind of component —
+/// tasks, or appointments — in one request.
 ///
 /// libdav's listing reads a property's text, and what a calendar can hold is
 /// a set of elements: asking each calendar for it (`GetSupportedComponents`)
 /// costs a request per calendar, fourteen and more on a real account. So the
 /// listing asks for the set too, libdav reads from the answer what it reads,
 /// and the set is read from the same answer here.
-struct FindTaskLists<'a>(FindCollections<'a>);
+struct FindCalendars<'a> {
+    listing: FindCollections<'a>,
+    component: &'static str,
+}
 
-impl<'a> FindTaskLists<'a> {
-    fn new(home: &'a str) -> Self {
-        Self(
-            FindCollections::new(home)
+impl<'a> FindCalendars<'a> {
+    fn new(home: &'a str, component: &'static str) -> Self {
+        Self {
+            listing: FindCollections::new(home)
                 .with_collection_type(&names::CALENDAR)
                 .with_additional_properties(&LISTED),
-        )
+            component,
+        }
     }
 }
 
-impl DavRequest for FindTaskLists<'_> {
+impl DavRequest for FindCalendars<'_> {
     type Response = Vec<FoundCollection>;
     type ParseError = ParseResponseError;
     type Error<E> = WebDavError<E>;
 
     fn prepare_request(&self, base_url: Uri) -> Result<Request<String>, http::Error> {
-        self.0.prepare_request(base_url)
+        self.listing.prepare_request(base_url)
     }
 
     fn parse_response(
@@ -76,14 +91,14 @@ impl DavRequest for FindTaskLists<'_> {
         parts: &Parts,
         body: &[u8],
     ) -> Result<Self::Response, ParseResponseError> {
-        let calendars = self.0.parse_response(parts, body)?.collections;
+        let calendars = self.listing.parse_response(parts, body)?.collections;
         let answer = roxmltree::Document::parse(std::str::from_utf8(body)?)?;
         // The responses libdav kept, by its own test, in the same order.
         let holds: Vec<bool> = answer
             .root_element()
             .descendants()
             .filter(|node| node.tag_name() == names::RESPONSE && is_calendar(*node))
-            .map(holds_tasks)
+            .map(|node| holds(node, self.component))
             .collect();
         if holds.len() != calendars.len() {
             return Err(ParseResponseError::InvalidResponse(
@@ -98,7 +113,100 @@ impl DavRequest for FindTaskLists<'_> {
     }
 }
 
-/// A calendar object as the server holds it.
+/// A report on one collection that answers with resources: their address,
+/// their ETag and their data. `libdav` has the two it needs for a whole
+/// collection and for named resources; a search by text and a query by
+/// property are built here and read the same way.
+struct Report<'a> {
+    collection: &'a str,
+    body: String,
+    /// The property the data comes in: calendar data or address data.
+    data: &'static PropertyName<'static, 'static>,
+}
+
+impl DavRequest for Report<'_> {
+    type Response = Vec<Resource>;
+    type ParseError = ParseResponseError;
+    type Error<E> = WebDavError<E>;
+
+    fn prepare_request(&self, base_url: Uri) -> Result<Request<String>, http::Error> {
+        let (name, value) = xml_content_type_header();
+        Request::builder()
+            .method(Method::from_bytes(b"REPORT")?)
+            .uri(make_relative_url(base_url, self.collection)?)
+            .header("Depth", "1")
+            .header(name, value)
+            .body(self.body.clone())
+    }
+
+    fn parse_response(
+        &self,
+        parts: &Parts,
+        body: &[u8],
+    ) -> Result<Self::Response, ParseResponseError> {
+        if !parts.status.is_success() {
+            return Err(ParseResponseError::BadStatusCode(parts.status));
+        }
+        let answer = roxmltree::Document::parse(std::str::from_utf8(body)?)?;
+        let text = |response: Node, wanted: &PropertyName| {
+            response
+                .descendants()
+                .find(|node| node.tag_name() == *wanted)
+                .and_then(|node| node.text())
+                .map(str::to_owned)
+        };
+        Ok(answer
+            .root_element()
+            .children()
+            .filter(|node| node.tag_name() == names::RESPONSE)
+            .filter_map(|response| {
+                Some(Resource {
+                    href: path(text(response, &names::HREF)?.trim()),
+                    etag: text(response, &names::GETETAG).unwrap_or_default(),
+                    // A resource the server could not hand out has no data.
+                    data: text(response, self.data)?,
+                })
+            })
+            .collect())
+    }
+}
+
+/// The path of an address a server answered with: some send it whole.
+fn path(href: &str) -> String {
+    href.parse::<Uri>()
+        .ok()
+        .filter(|uri| uri.scheme().is_some())
+        .map_or_else(|| href.to_owned(), |uri| uri.path().to_owned())
+}
+
+const CARD_PROP: PropertyName = PropertyName::new(names::CARDDAV, "prop");
+const CARD_TEXT_MATCH: PropertyName = PropertyName::new(names::CARDDAV, "text-match");
+const CARD_LIMIT: PropertyName = PropertyName::new(names::CARDDAV, "limit");
+const CARD_NRESULTS: PropertyName = PropertyName::new(names::CARDDAV, "nresults");
+const CAL_PROP_FILTER: PropertyName = PropertyName::new(names::CALDAV, "prop-filter");
+
+/// What a contact is asked for: what the board shows, and no photograph. A
+/// server may send the whole card all the same (RFC 6352, 10.4.2).
+const SHOWN: [&str; 9] = [
+    "VERSION", "UID", "FN", "N", "ORG", "TEL", "EMAIL", "ADR", "URL",
+];
+
+/// What a search looks into.
+const SEARCHED: [&str; 5] = ["FN", "ORG", "EMAIL", "TEL", "NICKNAME"];
+
+/// `<D:prop>` asking for the ETag and the shown parts of a contact.
+fn contact_prop() -> XmlNode<'static> {
+    let shown = SHOWN
+        .iter()
+        .map(|name| XmlNode::new(&CARD_PROP).with_attributes(vec![("name", *name)]))
+        .collect();
+    XmlNode::new(&names::PROP).with_children(vec![
+        XmlNode::new(&names::GETETAG),
+        XmlNode::new(&names::ADDRESS_DATA).with_children(shown),
+    ])
+}
+
+/// A calendar object, or a contact, as the server holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resource {
     pub href: String,
@@ -113,6 +221,13 @@ pub struct List {
     pub name: String,
     /// The list's colour as the server keeps it (`#rrggbb`), if it has one.
     pub color: Option<String>,
+}
+
+/// An address book the account offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Book {
+    pub href: String,
+    pub name: String,
 }
 
 /// What went wrong talking to the server.
@@ -176,11 +291,21 @@ impl Dav {
 
     /// One calendar object, as the server holds it now.
     pub async fn fetch(&self, href: &str) -> Result<Resource, DavError> {
+        self.fetch_in(&self.list, href, "reading the task").await
+    }
+
+    /// One calendar object of the calendar at `collection`.
+    async fn fetch_in(
+        &self,
+        collection: &str,
+        href: &str,
+        what: &'static str,
+    ) -> Result<Resource, DavError> {
         let found = self
             .client
-            .request(GetCalendarResources::new(&self.list).with_hrefs([href]))
+            .request(GetCalendarResources::new(collection).with_hrefs([href]))
             .await
-            .map_err(failed("reading the task"))?;
+            .map_err(failed(what))?;
         found
             .resources
             .into_iter()
@@ -238,7 +363,7 @@ impl Dav {
             |e: ParseResponseError| DavError::Server(format!("reading the task list: {e}"));
         let answer = answer.xml_tree().map_err(unreadable)?;
         let root = answer.root_element();
-        if !is_calendar(root) || !holds_tasks(root) {
+        if !is_calendar(root) || !holds(root, TASKS) {
             return Ok(None);
         }
         let text = |wanted: &PropertyName| {
@@ -256,11 +381,190 @@ impl Dav {
     /// The account's collections that can hold tasks, found from the server
     /// URL by way of the principal and its calendar home.
     pub async fn task_lists(&self) -> Result<Vec<List>, DavError> {
-        let principal = self
-            .client
+        self.calendars(TASKS).await
+    }
+
+    /// The account's calendars that can hold appointments.
+    pub async fn event_calendars(&self) -> Result<Vec<List>, DavError> {
+        self.calendars(EVENTS).await
+    }
+
+    /// The server's address as a contact's link starts: scheme and host.
+    #[must_use]
+    pub fn origin(&self) -> String {
+        let url = self.client.base_url();
+        format!(
+            "{}://{}",
+            url.scheme_str().unwrap_or("https"),
+            url.authority().map_or("", |authority| authority.as_str())
+        )
+    }
+
+    /// The account, as the server names it.
+    async fn principal(&self) -> Result<Option<Uri>, DavError> {
+        self.client
             .find_current_user_principal()
             .await
-            .map_err(|e| DavError::Server(format!("finding the account: {e}")))?;
+            .map_err(|e| DavError::Server(format!("finding the account: {e}")))
+    }
+
+    /// The account's address books, found by way of the principal and its
+    /// address book home. A server without any answers with none.
+    pub async fn address_books(&self) -> Result<Vec<Book>, DavError> {
+        let homes = match self.principal().await? {
+            Some(principal) => {
+                self.client
+                    .request(FindAddressBookHomeSet::new(principal.path()))
+                    .await
+                    .map_err(failed("finding the address books"))?
+                    .home_sets
+            }
+            None => Vec::new(),
+        };
+        let mut books = Vec::new();
+        for home in homes {
+            let found = self
+                .client
+                .request(FindAddressBooks::new(home.path()))
+                .await
+                .map_err(failed("listing the address books"))?;
+            for book in found.addressbooks {
+                let name = book
+                    .properties
+                    .iter()
+                    .find(|(name, _)| *name == &names::DISPLAY_NAME)
+                    .and_then(|(_, value)| value.clone())
+                    .unwrap_or_default();
+                books.push(Book {
+                    href: book.href,
+                    name,
+                });
+            }
+        }
+        Ok(books)
+    }
+
+    /// The contacts at `hrefs`, all in the address book at `book`. One that
+    /// is gone is left out.
+    pub async fn contacts(&self, book: &str, hrefs: &[String]) -> Result<Vec<Resource>, DavError> {
+        let mut multiget = XmlNode::new(&names::ADDRESSBOOK_MULTIGET);
+        multiget.children = vec![contact_prop()];
+        multiget.children.extend(
+            hrefs
+                .iter()
+                .map(|href| XmlNode::new(&names::HREF).with_text(href)),
+        );
+        self.client
+            .request(Report {
+                collection: book,
+                body: multiget.render_node(),
+                data: &names::ADDRESS_DATA,
+            })
+            .await
+            .map_err(failed("reading the contacts"))
+    }
+
+    /// The contacts of the address book at `book` whose name, organisation,
+    /// mail address or number contains `text` — at most `limit`, where the
+    /// server keeps to it.
+    pub async fn search_contacts(
+        &self,
+        book: &str,
+        text: &str,
+        limit: usize,
+    ) -> Result<Vec<Resource>, DavError> {
+        let matches = SEARCHED
+            .iter()
+            .map(|name| {
+                XmlNode::new(&names::PROP_FILTER)
+                    .with_attributes(vec![("name", *name)])
+                    .with_children(vec![
+                        XmlNode::new(&CARD_TEXT_MATCH)
+                            .with_attributes(vec![
+                                ("collation", "i;unicode-casemap"),
+                                ("match-type", "contains"),
+                            ])
+                            .with_text(text),
+                    ])
+            })
+            .collect();
+        let limit = limit.to_string();
+        let query = XmlNode::new(&names::ADDRESSBOOK_QUERY).with_children(vec![
+            contact_prop(),
+            XmlNode::new(&names::ADDRESSBOOK_FILTER)
+                .with_attributes(vec![("test", "anyof")])
+                .with_children(matches),
+            XmlNode::new(&CARD_LIMIT)
+                .with_children(vec![XmlNode::new(&CARD_NRESULTS).with_text(&limit)]),
+        ]);
+        self.client
+            .request(Report {
+                collection: book,
+                body: query.render_node(),
+                data: &names::ADDRESS_DATA,
+            })
+            .await
+            .map_err(failed("searching the address book"))
+    }
+
+    /// The appointments of the calendar at `calendar` that say which task
+    /// they belong to (`RELATED-TO`).
+    pub async fn linked_events(&self, calendar: &str) -> Result<Vec<Resource>, DavError> {
+        let component = |name: &'static str, inside: XmlNode<'static>| {
+            XmlNode::new(&names::COMP_FILTER)
+                .with_attributes(vec![("name", name)])
+                .with_children(vec![inside])
+        };
+        let linked = XmlNode::new(&CAL_PROP_FILTER).with_attributes(vec![("name", "RELATED-TO")]);
+        let query = XmlNode::new(&names::CALENDAR_QUERY).with_children(vec![
+            XmlNode::new(&names::PROP).with_children(vec![
+                XmlNode::new(&names::GETETAG),
+                XmlNode::new(&names::CALENDAR_DATA),
+            ]),
+            XmlNode::new(&names::FILTER)
+                .with_children(vec![component("VCALENDAR", component(EVENTS, linked))]),
+        ]);
+        self.client
+            .request(Report {
+                collection: calendar,
+                body: query.render_node(),
+                data: &names::CALENDAR_DATA,
+            })
+            .await
+            .map_err(failed("reading the appointments"))
+    }
+
+    /// Stores a new appointment under `<uid>.ics` in the calendar at
+    /// `calendar`; fails if it exists.
+    pub async fn create_event(
+        &self,
+        calendar: &str,
+        uid: &str,
+        data: &str,
+    ) -> Result<Resource, DavError> {
+        let calendar = collection(calendar);
+        let href = format!("{calendar}{uid}.ics");
+        self.client
+            .request(PutResource::new(&href).create(data, CALENDAR))
+            .await
+            .map_err(failed("creating the appointment"))?;
+        self.fetch_in(&calendar, &href, "reading the appointment")
+            .await
+    }
+
+    /// Deletes an appointment if it still carries `etag`.
+    pub async fn delete_event(&self, href: &str, etag: &str) -> Result<(), DavError> {
+        self.client
+            .request(Delete::new(href).with_etag(etag))
+            .await
+            .map_err(failed("deleting the appointment"))?;
+        Ok(())
+    }
+
+    /// The account's calendars that can hold `component`, in the order the
+    /// user gave them on the server.
+    async fn calendars(&self, component: &'static str) -> Result<Vec<List>, DavError> {
+        let principal = self.principal().await?;
         let homes = match &principal {
             Some(principal) => {
                 self.client
@@ -280,7 +584,7 @@ impl Dav {
         for home in homes {
             let calendars = self
                 .client
-                .request(FindTaskLists::new(home.path()))
+                .request(FindCalendars::new(home.path(), component))
                 .await
                 .map_err(failed("listing the calendars"))?;
             for calendar in calendars {

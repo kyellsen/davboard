@@ -28,15 +28,28 @@ LIST_PATH = f"/{USER}/tasks/"
 LIST_NAME = "Tasks"
 LIST_COLOUR = "#0082c9"
 
+# What the demo and the tests add beside the task list: an address book the
+# tasks' contacts are looked up in, and a calendar appointments are made in.
+BOOK_PATH = f"/{USER}/contacts/"
+CALENDAR_PATH = f"/{USER}/calendar/"
+
 MKCALENDAR = """<?xml version="1.0" encoding="utf-8"?>
 <C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"
               xmlns:I="http://apple.com/ns/ical/">
   <D:set><D:prop>
     <D:displayname>{name}</D:displayname>
     <I:calendar-color>{colour}</I:calendar-color>
-    <C:supported-calendar-component-set><C:comp name="VTODO"/></C:supported-calendar-component-set>
+    <C:supported-calendar-component-set><C:comp name="{component}"/></C:supported-calendar-component-set>
   </D:prop></D:set>
 </C:mkcalendar>"""
+
+MKBOOK = """<?xml version="1.0" encoding="utf-8"?>
+<D:mkcol xmlns:D="DAV:" xmlns:CR="urn:ietf:params:xml:ns:carddav">
+  <D:set><D:prop>
+    <D:resourcetype><D:collection/><CR:addressbook/></D:resourcetype>
+    <D:displayname>{name}</D:displayname>
+  </D:prop></D:set>
+</D:mkcol>"""
 
 
 @dataclass(frozen=True)
@@ -77,8 +90,22 @@ class Server:
 
     def make_list(self, path: str, name: str, colour: str) -> None:
         """Create one more task list beside the one at ``LIST_PATH``."""
-        body = MKCALENDAR.format(name=name, colour=colour)
+        body = MKCALENDAR.format(name=name, colour=colour, component="VTODO")
         self.request("MKCALENDAR", path, body, **{"Content-Type": "text/xml"})
+
+    def make_calendar(self, path: str = CALENDAR_PATH, name: str = "Calendar") -> None:
+        """Create a calendar that holds appointments."""
+        body = MKCALENDAR.format(name=name, colour="#b5651d", component="VEVENT")
+        self.request("MKCALENDAR", path, body, **{"Content-Type": "text/xml"})
+
+    def make_book(self, path: str = BOOK_PATH, name: str = "Contacts") -> None:
+        """Create an address book."""
+        self.request("MKCOL", path, MKBOOK.format(name=name), **{"Content-Type": "text/xml"})
+
+    def put_contact(self, name: str, vcard: str, book: str = BOOK_PATH) -> str:
+        """Store one vCard in an address book; the address a task links it by."""
+        self.request("PUT", f"{book}{name}", vcard, **{"Content-Type": "text/vcard"})
+        return f"{self.url.rstrip('/')}{book}{name}"
 
 
 def free_port() -> int:

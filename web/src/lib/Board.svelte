@@ -13,8 +13,10 @@
     ApiError,
     api,
     setup,
+    type Appointment,
     type Card,
     type Changes,
+    type NewAppointment,
     type State,
     type TaskList,
     type View,
@@ -40,6 +42,7 @@
   import * as prefs from './prefs';
   import Sidebar from './Sidebar.svelte';
   import * as snapshot from './snapshot';
+  import { label as eventLabel } from './events';
   import { applyTheme, toggleTheme } from './theme';
 
   type Props = {
@@ -208,6 +211,10 @@
     synced = true;
     snapshot.save(account(), answer);
     paint();
+    // What could not be read beside the tasks is said once, not with every answer.
+    const unread = answer.problems.join(' ');
+    if (unread && unread !== lastUnread) say(unread, 'error');
+    lastUnread = unread;
   }
 
   /**
@@ -216,6 +223,8 @@
    * the card already retitled, completed, in its new place — and it is taken
    * back when the server refuses.
    */
+  let lastUnread = '';
+
   function run(call: () => Promise<View>, patch?: (view: View) => View): Promise<boolean> {
     pending += 1;
     if (patch) {
@@ -610,6 +619,7 @@
             due: null,
             completed: false,
             tags: [],
+            contacts: [],
             sort: lastPlace(shown),
             modified: new Date().toISOString(),
             column,
@@ -645,6 +655,36 @@
     refocus();
   }
 
+  /**
+   * Makes an appointment for `card`, in `calendar` where that is not the
+   * list's calendar yet. The dialog stays open and shows it once it is made.
+   */
+  async function schedule(card: Card, event: NewAppointment, calendar: string | null) {
+    if (calendar && !(await run(() => api.setCalendar(calendar)))) return false;
+    const before = view?.events[card.uid]?.length ?? 0;
+    if (!(await run(() => api.schedule(card, event)))) return false;
+    const made = view?.events[card.uid] ?? [];
+    const newest = made.length > before ? made.find((e) => e.start === event.start) : undefined;
+    if (newest)
+      say(t('appointmentMade', { when: eventLabel(newest, new Date(), language.current).text }));
+    return true;
+  }
+
+  function unschedule(event: Appointment) {
+    void run(
+      () => api.unschedule(event),
+      (shown) => ({
+        ...shown,
+        events: Object.fromEntries(
+          Object.entries(shown.events).map(([uid, events]) => [
+            uid,
+            events.filter((e) => e.href !== event.href),
+          ]),
+        ),
+      }),
+    );
+  }
+
   function startTyping(card: Card) {
     if (!synced || isGhost(card.href)) return;
     typing = card.href;
@@ -653,7 +693,8 @@
   /** A click on a card types in it; on its date and tags it opens the details. */
   function cardClick(event: MouseEvent, card: Card) {
     const target = event.target as HTMLElement;
-    if (target.closest('button, textarea')) return;
+    // A link on the card is followed, and nothing else happens.
+    if (target.closest('button, textarea, a')) return;
     if (target.closest('.meta')) details = cardAt(card.href);
     else startTyping(card);
   }
@@ -960,6 +1001,8 @@
 {#snippet cardView(card: Item)}
   <CardView
     {card}
+    people={view?.people ?? {}}
+    events={view?.events[card.uid] ?? []}
     typing={typing === card.href}
     ontoggle={() => toggle(card)}
     onsave={(title) => retitle(card, title)}
@@ -1319,8 +1362,13 @@
   <CardDialog
     card={details}
     {knownTags}
+    people={view?.people ?? {}}
+    events={view?.events[details.uid] ?? []}
+    calendar={view?.calendar ?? null}
     onedit={edit}
     ondelete={remove}
+    onschedule={schedule}
+    onunschedule={unschedule}
     onclose={() => {
       details = null;
       refocus();

@@ -47,6 +47,14 @@ nowhere else. Nothing in it is needed to use the board.
 - **Every write carries the ETag the page saw.** No write without `If-Match`,
   no retry after a conflict.
   **Why:** a retry is an overwrite of what another device just did.
+- **The address book is only read; an appointment is made, read and
+  deleted, never changed** (ARCHITECTURE.md §9, §10).
+  **Why:** both belong to other clients, and what the board never writes it
+  cannot damage.
+- **Nothing for one vendor's service or one trade goes in here** — no
+  bookkeeping, shop or CRM integration. That is a program of its own on the
+  command's JSON.
+  **Why:** the board is for anyone with a CalDAV account (VISION.md).
 - **Every route stays behind the Host guard, every `/api` route behind Origin
   and token** (`server.rs`); a new route is added inside the guarded router.
   **Why:** any website can send requests to `127.0.0.1`.

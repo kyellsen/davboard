@@ -12,7 +12,7 @@ def test_due_dates_follow_the_given_day() -> None:
     early = dict(samples.calendars(date(2027, 1, 30)))
     late = dict(samples.calendars(date(2027, 2, 1)))
 
-    # "TERMIN Hansen Fällung Fichte" is due on the day itself, the one before
+    # "TERMIN Thomsen Fällung Fichte" is due on the day itself, the one before
     # it a day earlier: across a month boundary the dates must still be dates.
     assert "DUE;VALUE=DATE:20270130" in early["davboard-demo-05.ics"]
     assert "DUE;VALUE=DATE:20270129" in early["davboard-demo-03.ics"]

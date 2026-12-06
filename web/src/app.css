@@ -76,6 +76,7 @@ body {
 
 button,
 input,
+select,
 textarea {
   font: inherit;
   color: inherit;
@@ -170,6 +171,7 @@ button.link:hover:not(:disabled) {
 }
 
 input:not([type='checkbox']),
+select,
 textarea {
   width: 100%;
   padding: 0.5rem 0.75rem;
@@ -188,6 +190,7 @@ textarea::placeholder {
 }
 
 input:not([type='checkbox']):focus-visible,
+select:focus-visible,
 textarea:focus-visible {
   border-color: var(--accent);
   outline: none;

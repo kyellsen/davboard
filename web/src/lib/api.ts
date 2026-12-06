@@ -1,6 +1,46 @@
 // The board's JSON API (crates/davboard/src/server.rs). Every write answers
 // with the whole board, so the page never patches its own copy.
 
+/** Who a card is about: a name, and the address of the contact in an address book. */
+export type ContactRef = {
+  name: string;
+  /** Empty for a contact another client wrote as text alone. */
+  href: string;
+};
+
+/** A number or a mail address, with what the address book says it is for. */
+export type Reach = { value: string; kinds: string[] };
+
+/** A contact as the address book holds it (vcard.rs); read only. */
+export type Person = {
+  href: string;
+  name: string;
+  org: string;
+  phones: Reach[];
+  emails: Reach[];
+  /** Postal addresses, each on one line. */
+  addresses: string[];
+  urls: string[];
+};
+
+/** An appointment made from a card (event.rs). */
+export type Appointment = {
+  href: string;
+  etag: string;
+  uid: string;
+  title: string;
+  /** `YYYY-MM-DD` for whole days, else like a card's `due`. */
+  start: string;
+  /** The last day, or the instant it ends. */
+  end: string | null;
+  location: string;
+  /** The uid of the card it belongs to. */
+  task: string;
+};
+
+/** An appointment to make: `end` in the shape of `start`, or empty. */
+export type NewAppointment = { start: string; end: string; location: string };
+
 export type Card = {
   href: string;
   etag: string;
@@ -11,6 +51,8 @@ export type Card = {
   due: string | null;
   completed: boolean;
   tags: string[];
+  /** The people the card is about. */
+  contacts: ContactRef[];
   sort: number;
   /** When it last changed, `YYYY-MM-DDTHH:MM:SSZ`; empty where the task says nothing. */
   modified: string;
@@ -24,6 +66,14 @@ export type View = {
   columns: string[];
   suggestions: string[];
   cards: Card[];
+  /** The contacts the cards link to, by the address the link names. */
+  people: Record<string, Person>;
+  /** The appointments of the cards, by the card's uid, the earliest first. */
+  events: Record<string, Appointment[]>;
+  /** The calendar appointments are made in; null until one is picked. */
+  calendar: string | null;
+  /** What could not be read beside the tasks, in sentences. */
+  problems: string[];
 };
 
 export type Changes = {
@@ -31,6 +81,8 @@ export type Changes = {
   note?: string;
   due?: string;
   tags?: string[];
+  /** All of the card's contacts; an empty list unlinks every one. */
+  contacts?: ContactRef[];
   completed?: boolean;
 };
 
@@ -112,6 +164,15 @@ export const api = {
   remove: (card: Ref) => call('DELETE', '/tasks', ref(card)),
   setColumns: (columns: string[]) => call('PUT', '/columns', { columns }),
   renameColumn: (from: string, to: string) => call('POST', '/columns/rename', { from, to }),
+  /** The contacts of the account's address books that match `text`. */
+  searchContacts: (text: string) =>
+    call<{ contacts: Person[] }>('POST', '/contacts/search', { text }),
+  /** The calendars an appointment can be made in. */
+  calendars: () => call<{ calendars: TaskList[] }>('GET', '/calendars'),
+  setCalendar: (href: string | null) => call('PUT', '/calendar', { href }),
+  schedule: (card: Pick<Card, 'href'>, event: NewAppointment) =>
+    call('POST', '/events', { href: card.href, event }),
+  unschedule: (event: Ref) => call('DELETE', '/events', ref(event)),
 };
 
 /** Signing in, choosing the list, signing out. */

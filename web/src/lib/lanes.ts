@@ -28,9 +28,11 @@ export type Sorts = Record<string, Sort>;
 
 export const sortOf = (sorts: Sorts, lane: string): Sort => sorts[lane] ?? 'manual';
 
-/** True when every word of `filter` occurs in the card's title, note or tags. */
+/** True when every word of `filter` occurs in the card's title, note, tags or contacts. */
 export function matches(card: Card, filter: string): boolean {
-  const text = [card.title, card.note, ...card.tags].join('\n').toLowerCase();
+  const text = [card.title, card.note, ...card.tags, ...card.contacts.map((c) => c.name)]
+    .join('\n')
+    .toLowerCase();
   return filter
     .toLowerCase()
     .split(/\s+/)

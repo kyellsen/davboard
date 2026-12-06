@@ -11,6 +11,7 @@ const card = (title: string, over: Partial<Card> = {}): Card => ({
   due: null,
   completed: false,
   tags: [],
+  contacts: [],
   sort: 0,
   modified: '',
   column: null,
@@ -32,7 +33,7 @@ const view: View = {
       due: '2027-03-01',
       modified: '2026-12-01T08:00:00Z',
     }),
-    card('ANGEBOT Clausen', { column: 'ANGEBOT', completed: true, sort: 1 }),
+    card('ANGEBOT Lorenzen', { column: 'ANGEBOT', completed: true, sort: 1 }),
     card('ANGEBOT Ahrens', {
       column: 'ANGEBOT',
       sort: 3,
@@ -40,8 +41,16 @@ const view: View = {
       modified: '2026-12-04T08:00:00Z',
     }),
     card('ANGEBOT Zander', { column: 'ANGEBOT', sort: 4, modified: '2026-12-02T08:00:00Z' }),
-    card('Hansen Fichte', { column: 'Termin', tags: ['termin'] }),
+    card('Thomsen Fichte', {
+      column: 'Termin',
+      tags: ['termin'],
+      contacts: [{ name: 'Jo Thomsen', href: 'https://dav.example.org/books/jo.vcf' }],
+    }),
   ],
+  people: {},
+  events: {},
+  calendar: null,
+  problems: [],
 };
 
 const titles = (lanes: ReturnType<typeof buildLanes>) =>
@@ -55,9 +64,9 @@ describe('lanes', () => {
     expect(titles(lanes)).toEqual([
       ['Säge warten'],
       ['ANGEBOT Müller', 'ANGEBOT Ahrens', 'ANGEBOT Zander'],
-      ['Hansen Fichte'],
+      ['Thomsen Fichte'],
     ]);
-    expect(lanes[1]!.done.map((c) => c.title)).toEqual(['ANGEBOT Clausen']);
+    expect(lanes[1]!.done.map((c) => c.title)).toEqual(['ANGEBOT Lorenzen']);
   });
 
   it('sorts one lane by due date, title or last change, and leaves the others alone', () => {
@@ -67,13 +76,15 @@ describe('lanes', () => {
     expect(names(offers('due'))).toEqual(['Ahrens', 'Müller', 'Zander']);
     expect(names(offers('title'))).toEqual(['Ahrens', 'Müller', 'Zander']);
     expect(names(offers('modified'))).toEqual(['Ahrens', 'Zander', 'Müller']);
-    expect(offers('title').done.map((c) => c.title)).toEqual(['ANGEBOT Clausen']);
+    expect(offers('title').done.map((c) => c.title)).toEqual(['ANGEBOT Lorenzen']);
   });
 
   it('filters on every word across title, note and tags', () => {
     expect(titles(buildLanes(view, 'müller hof'))).toEqual([[], ['ANGEBOT Müller'], []]);
     expect(matches(view.cards[0]!, 'werkstatt')).toBe(true);
     expect(matches(view.cards[0]!, 'säge fichte')).toBe(false);
+    // The people a card is about are found by name.
+    expect(matches(view.cards[5]!, 'jo fichte')).toBe(true);
   });
 
   it('labels a card with its tags except its column, whatever the case', () => {
@@ -87,7 +98,7 @@ describe('lanes', () => {
     const [first, second, third] = moved[1]!.cards;
     moved[1]!.cards = [second!, first!, third!];
     const after = positions(moved);
-    expect(after.get('/Hansen Fichte.ics')).toBe(before.get('/Hansen Fichte.ics'));
+    expect(after.get('/Thomsen Fichte.ics')).toBe(before.get('/Thomsen Fichte.ics'));
     expect(after.get('/ANGEBOT Müller.ics')).not.toBe(before.get('/ANGEBOT Müller.ics'));
     expect(laneOf(after.get('/ANGEBOT Müller.ics'))).toBe('ANGEBOT');
   });

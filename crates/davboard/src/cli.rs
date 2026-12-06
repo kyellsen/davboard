@@ -22,10 +22,11 @@ use serde_json::{Value, json};
 
 use crate::{
     board::{Board, BoardError, Card, NewCard, View},
+    event::NewEvent,
     login, net,
     session::{OpenError, Session, blocking},
     setup,
-    task::Changes,
+    task::{Changes, ContactRef},
 };
 
 #[derive(Parser)]
@@ -79,6 +80,46 @@ pub enum Command {
     Reopen(Target),
     /// Delete a card on the server, for every device
     Delete(Target),
+    /// Search the account's address books for a contact to link a card to
+    Contacts(Contacts),
+    /// Show the calendars an appointment can be made in, or choose one for this list
+    Calendars {
+        #[command(subcommand)]
+        change: Option<CalendarChange>,
+    },
+    /// Make an appointment for a card in the list's calendar
+    Schedule(Schedule),
+    /// Delete an appointment made for a card, in the calendar, for every device
+    Unschedule(Target),
+}
+
+#[derive(Args)]
+pub struct Contacts {
+    /// Part of a name, an organisation, a mail address or a number
+    pub text: String,
+}
+
+#[derive(Subcommand)]
+pub enum CalendarChange {
+    /// Make this list's appointments in this calendar: its path or its name
+    Use { calendar: String },
+    /// Choose no calendar; appointments already made stay in theirs
+    Clear,
+}
+
+#[derive(Args)]
+pub struct Schedule {
+    /// The card's uid
+    pub id: String,
+    /// YYYY-MM-DD for a whole day, or YYYY-MM-DDTHH:MM:SSZ
+    #[arg(long)]
+    pub start: String,
+    /// The last day, or the instant it ends; without it one day, or one hour
+    #[arg(long)]
+    pub end: Option<String>,
+    /// Where it takes place
+    #[arg(long)]
+    pub location: Option<String>,
 }
 
 #[derive(Args)]
@@ -173,6 +214,12 @@ pub struct Edit {
     /// Remove a tag; repeat for more
     #[arg(long = "remove-tag")]
     pub remove_tags: Vec<String>,
+    /// Link a contact: its `href` from `davboard contacts`; repeat for more
+    #[arg(long = "add-contact")]
+    pub add_contacts: Vec<String>,
+    /// Unlink a contact: its `href`, or its name; repeat for more
+    #[arg(long = "remove-contact")]
+    pub remove_contacts: Vec<String>,
 }
 
 #[derive(Args)]
@@ -286,6 +333,13 @@ pub async fn run(command: Command, session: &Arc<Session>) -> Done {
                 .collect())
         }
         Command::Use(arguments) => choose(arguments, session).await,
+        // A search asks the address books and has no use for the task list.
+        Command::Contacts(search) => {
+            let held = session.clone();
+            let mut board = blocking(move || held.board()).await?;
+            let found = board.search_contacts(&search.text).await?;
+            Ok(json!({"contacts": found}))
+        }
         board_command => {
             let held = session.clone();
             let mut board = blocking(move || held.board()).await?;
@@ -437,22 +491,47 @@ fn columns(view: &View) -> Value {
     json!({"columns": view.columns, "suggestions": view.suggestions})
 }
 
+/// The cards a filter asks for, with the contacts and appointments of those.
+fn list_cards(view: &View, filter: &Cards) -> Done {
+    let wanted = match &filter.column {
+        Some(name) => Some(Some(column(view, name)?.to_owned())),
+        None if filter.no_column => Some(None),
+        None => None,
+    };
+    let cards: Vec<&Card> = view
+        .cards
+        .iter()
+        .filter(|card| filter.all || !card.task.completed)
+        .filter(|card| wanted.as_ref().is_none_or(|column| *column == card.column))
+        .collect();
+    // Of the contacts and appointments, those of the cards listed.
+    let linked = |href: &String| {
+        cards
+            .iter()
+            .flat_map(|card| &card.task.contacts)
+            .any(|contact| contact.href == *href)
+    };
+    let people: Vec<_> = view.people.values().filter(|p| linked(&p.href)).collect();
+    let events: serde_json::Map<String, Value> = view
+        .events
+        .iter()
+        .filter(|(uid, _)| cards.iter().any(|card| card.task.uid == **uid))
+        .map(|(uid, events)| (uid.clone(), json!(events)))
+        .collect();
+    Ok(json!({
+        "list": view.list,
+        "columns": view.columns,
+        "cards": cards,
+        "people": people,
+        "events": events,
+        "calendar": view.calendar,
+        "problems": view.problems,
+    }))
+}
+
 async fn on_board(command: Command, board: &mut Board, view: View) -> Done {
     match command {
-        Command::Cards(filter) => {
-            let wanted = match &filter.column {
-                Some(name) => Some(Some(column(&view, name)?.to_owned())),
-                None if filter.no_column => Some(None),
-                None => None,
-            };
-            let cards: Vec<&Card> = view
-                .cards
-                .iter()
-                .filter(|card| filter.all || !card.task.completed)
-                .filter(|card| wanted.as_ref().is_none_or(|column| *column == card.column))
-                .collect();
-            Ok(json!({"list": view.list, "columns": view.columns, "cards": cards}))
-        }
+        Command::Cards(filter) => list_cards(&view, &filter),
         Command::Columns { change: None } => Ok(columns(&view)),
         Command::Columns {
             change: Some(change),
@@ -508,8 +587,64 @@ async fn on_board(command: Command, board: &mut Board, view: View) -> Done {
             board.delete(&found.href, &found.etag).await?;
             Ok(json!({"deleted": target.id, "title": found.task.title}))
         }
+        Command::Calendars { change } => change_calendar(board, &view, change).await,
+        Command::Schedule(wanted) => make_appointment(board, &view, wanted).await,
+        Command::Unschedule(target) => delete_appointment(board, &view, &target).await,
         _ => Err(Failure::Usage("not a command on the board".into())),
     }
+}
+
+/// Makes an appointment for a card and answers with it.
+async fn make_appointment(board: &mut Board, view: &View, wanted: Schedule) -> Done {
+    let found = find(
+        view,
+        &Target {
+            id: wanted.id.clone(),
+            if_etag: None,
+        },
+    )?;
+    let new = NewEvent {
+        start: wanted.start,
+        end: wanted.end.unwrap_or_default(),
+        location: wanted.location.unwrap_or_default(),
+    };
+    let known = |view: &View| -> Vec<String> {
+        let of_card = view.events.get(&wanted.id);
+        of_card
+            .into_iter()
+            .flatten()
+            .map(|event| event.uid.clone())
+            .collect()
+    };
+    let before = known(view);
+    let after = board.schedule(&found.href, &new).await?;
+    after
+        .events
+        .get(&wanted.id)
+        .into_iter()
+        .flatten()
+        .find(|event| !before.contains(&event.uid))
+        .map(|event| json!(event))
+        .ok_or_else(|| Failure::NotFound("the new appointment is not in the calendar".into()))
+}
+
+/// Deletes an appointment by its uid.
+async fn delete_appointment(board: &mut Board, view: &View, target: &Target) -> Done {
+    let event = view
+        .events
+        .values()
+        .flatten()
+        .find(|event| event.uid == target.id)
+        .ok_or_else(|| Failure::NotFound(format!("no appointment with the uid {}", target.id)))?;
+    if target
+        .if_etag
+        .as_ref()
+        .is_some_and(|etag| *etag != event.etag)
+    {
+        return Err(BoardError::Conflict.into());
+    }
+    board.unschedule(&event.href, &event.etag).await?;
+    Ok(json!({"deleted": target.id, "title": event.title, "start": event.start}))
 }
 
 async fn change_columns(board: &mut Board, view: &View, change: ColumnChange) -> Done {
@@ -538,8 +673,76 @@ async fn change_columns(board: &mut Board, view: &View, change: ColumnChange) ->
     Ok(columns(&view))
 }
 
+/// Lists the calendars appointments can be made in, or picks this list's.
+async fn change_calendar(board: &mut Board, view: &View, change: Option<CalendarChange>) -> Done {
+    let calendars = board.calendars().await?;
+    let path = |href: &str| href.trim_end_matches('/').to_owned();
+    let chosen = match change {
+        None => view.calendar.clone(),
+        Some(CalendarChange::Clear) => board.set_calendar(None).await?.calendar,
+        Some(CalendarChange::Use { calendar: wanted }) => {
+            let mut named = calendars.iter().filter(|calendar| {
+                path(&calendar.href) == path(&wanted)
+                    || calendar.name.to_lowercase() == wanted.to_lowercase()
+            });
+            let (Some(calendar), None) = (named.next(), named.next()) else {
+                let all: Vec<String> = calendars
+                    .iter()
+                    .map(|calendar| format!("{} ({})", calendar.href, calendar.name))
+                    .collect();
+                return Err(Failure::NotFound(format!(
+                    "“{wanted}” names not exactly one calendar; there are: {}",
+                    all.join(", ")
+                )));
+            };
+            board.set_calendar(Some(&calendar.href)).await?.calendar
+        }
+    };
+    Ok(calendars
+        .into_iter()
+        .map(|calendar| {
+            json!({
+                "chosen": chosen.as_deref().is_some_and(|c| path(c) == path(&calendar.href)),
+                "href": calendar.href,
+                "name": calendar.name,
+                "color": calendar.color,
+            })
+        })
+        .collect())
+}
+
 async fn change_card(board: &mut Board, view: &View, edit: Edit) -> Done {
     let found = find(view, &edit.target)?;
+    let contacts = if edit.add_contacts.is_empty() && edit.remove_contacts.is_empty() {
+        None
+    } else {
+        // Unlinked by the address `davboard contacts` printed, by its path
+        // alone, or by the name the link carries.
+        let gone = |contact: &ContactRef| {
+            edit.remove_contacts.iter().any(|wanted| {
+                contact.href == *wanted
+                    || (wanted.starts_with('/') && contact.href.ends_with(wanted.as_str()))
+                    || contact.name.to_lowercase() == wanted.to_lowercase()
+            })
+        };
+        let mut contacts: Vec<ContactRef> = found
+            .task
+            .contacts
+            .iter()
+            .filter(|contact| !gone(contact))
+            .cloned()
+            .collect();
+        for href in &edit.add_contacts {
+            let person = board.person(href).await?;
+            if !contacts.iter().any(|has| has.href == person.href) {
+                contacts.push(ContactRef {
+                    name: person.name,
+                    href: person.href,
+                });
+            }
+        }
+        Some(contacts)
+    };
     let tags = (!edit.add_tags.is_empty() || !edit.remove_tags.is_empty()).then(|| {
         let same = |a: &String, b: &String| a.to_lowercase() == b.to_lowercase();
         let mut tags: Vec<String> = found
@@ -561,6 +764,7 @@ async fn change_card(board: &mut Board, view: &View, edit: Edit) -> Done {
         note: edit.note,
         due: edit.due,
         tags,
+        contacts,
         ..Changes::default()
     };
     let after = board.edit(&found.href, &found.etag, &changes).await?;

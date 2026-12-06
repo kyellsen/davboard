@@ -40,10 +40,22 @@ export function pack(account: Account, view: View, text: string | null = null): 
   return JSON.stringify(stored);
 }
 
-/** The picture of `list` in `text`, if it is this account's and looks like a view. */
+/**
+ * The picture of `list` in `text`, if it is this account's and looks like a
+ * view. A picture taken before cards had contacts and appointments is filled
+ * up with none, so the page that reads it finds what it expects.
+ */
 export function unpack(account: Account, list: string, text: string | null): View | null {
   const view = read(account, text).views[key(list)];
-  return view && Array.isArray(view.cards) && Array.isArray(view.columns) ? view : null;
+  if (!view || !Array.isArray(view.cards) || !Array.isArray(view.columns)) return null;
+  return {
+    ...view,
+    cards: view.cards.map((card) => ({ ...card, contacts: card.contacts ?? [] })),
+    people: view.people ?? {},
+    events: view.events ?? {},
+    calendar: view.calendar ?? null,
+    problems: [],
+  };
 }
 
 export function save(account: Account, view: View) {

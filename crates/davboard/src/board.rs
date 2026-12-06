@@ -4,9 +4,14 @@
 //! the calendar objects, raw, with their ETags — so that an edit can start
 //! from the bytes the server holds and be refused when they have moved on.
 //! The columns come from the settings file, read again for every view.
+//!
+//! Beside the tasks the board reads two things from the same account, and a
+//! failure of either never keeps the tasks from showing: the contacts the
+//! tasks link to (`vcard.rs`, read only) and the appointments made from
+//! them (`event.rs`).
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
 };
 
@@ -14,12 +19,17 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    dav::{Dav, DavError, Resource},
+    dav::{Book, Dav, DavError, List, Resource},
+    event::{self, Event, NewEvent},
     ical::Item,
     order::{self, Placement},
     settings, stage,
     task::{self, Changes, Task},
+    vcard::Person,
 };
+
+/// How many contacts a search answers with at most.
+const FOUND_AT_MOST: usize = 20;
 
 /// A task on the board.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -45,6 +55,17 @@ pub struct View {
     pub suggestions: Vec<String>,
     /// Every task, in manual order.
     pub cards: Vec<Card>,
+    /// The contacts the cards link to, by the address their links name. A
+    /// link whose contact is gone, or lies on another server, has none.
+    pub people: BTreeMap<String, Person>,
+    /// The appointments made from the cards, by the task's UID, the
+    /// earliest first.
+    pub events: BTreeMap<String, Vec<Event>>,
+    /// The calendar this list's appointments are made in; `None` until one
+    /// is picked.
+    pub calendar: Option<String>,
+    /// What could not be read beside the tasks, in sentences for the user.
+    pub problems: Vec<String>,
 }
 
 /// A card to create.
@@ -99,6 +120,16 @@ pub struct Board {
     dav: Dav,
     settings: PathBuf,
     items: HashMap<String, Resource>,
+    /// The linked contacts as the server last showed them.
+    people: BTreeMap<String, Person>,
+    /// The appointments of this list's tasks as the server last showed them.
+    events: Vec<Event>,
+    calendar: Option<String>,
+    /// Where the account's address books are: asked once per board, because
+    /// a search is typed letter by letter and the answer is three requests.
+    books: Option<Vec<Book>>,
+    /// Why the contacts, and why the appointments, could not be read.
+    unread: [Option<String>; 2],
 }
 
 impl Board {
@@ -108,11 +139,17 @@ impl Board {
             dav,
             settings: settings_dir.join(settings::FILE),
             items: HashMap::new(),
+            people: BTreeMap::new(),
+            events: Vec::new(),
+            calendar: None,
+            books: None,
+            unread: [None, None],
         }
     }
 
     /// Reads the list from the server and brings the tags of open tasks in
-    /// line with their titles (stage rule 1).
+    /// line with their titles (stage rule 1); then the contacts the tasks
+    /// link to and the appointments made from them.
     pub async fn load(&mut self) -> Result<View> {
         let resources = self.dav.list().await?;
         self.items = resources
@@ -122,6 +159,12 @@ impl Board {
             .collect();
         let columns = self.columns()?;
         self.follow_titles(&columns).await?;
+        self.calendar = self
+            .settings()?
+            .calendar_of(self.dav.list_href())
+            .map(str::to_owned);
+        self.read_people().await;
+        self.read_events().await;
         Ok(self.view(columns))
     }
 
@@ -176,10 +219,19 @@ impl Board {
         let columns = self.columns()?;
         let mut item = self.checked(href, etag)?;
         let now = task::now();
-        let changed = task::apply(&mut item, changes, &now)?;
+        // A contact named by its path on this server is linked by its
+        // whole address, which is what the task carries.
+        let mut changes = changes.clone();
+        for contact in changes.contacts.iter_mut().flatten() {
+            contact.href = self.absolute(contact.href.trim());
+        }
+        let changed = task::apply(&mut item, &changes, &now)?;
         let followed = follow_title(&mut item, &columns, &now)?;
         if changed || followed {
             self.write(href, &item).await?;
+        }
+        if changes.contacts.is_some() {
+            self.read_people().await;
         }
         Ok(self.view(columns))
     }
@@ -305,6 +357,213 @@ impl Board {
         Ok(self.view(columns))
     }
 
+    // ── Contacts: read from the account's address books ────────────────
+
+    /// The address of the contact at `href` as a task links it: with the
+    /// server in front, where `href` is a path on this one.
+    fn absolute(&self, href: &str) -> String {
+        if href.starts_with('/') {
+            format!("{}{href}", self.dav.origin())
+        } else {
+            href.to_owned()
+        }
+    }
+
+    /// The path on this server a contact's address names; `None` for an
+    /// address elsewhere.
+    fn local(&self, href: &str) -> Option<String> {
+        href.strip_prefix(&self.dav.origin())
+            .filter(|path| path.starts_with('/'))
+            .map(str::to_owned)
+    }
+
+    /// The contacts at these paths, each asked for in its address book.
+    async fn fetch_people(&self, paths: &[String]) -> std::result::Result<Vec<Person>, DavError> {
+        let mut by_book: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        for path in paths {
+            let book = path.rfind('/').map_or("/", |end| &path[..=end]);
+            by_book.entry(book).or_default().push(path.clone());
+        }
+        let mut people = Vec::new();
+        for (book, paths) in by_book {
+            for resource in self.dav.contacts(book, &paths).await? {
+                let href = self.absolute(&resource.href);
+                people.extend(Person::read(&href, &resource.data));
+            }
+        }
+        Ok(people)
+    }
+
+    /// Reads every contact a task links to. Without them the cards show the
+    /// names their links carry, and the view says why.
+    async fn read_people(&mut self) {
+        let mut paths: Vec<String> = self
+            .items
+            .values()
+            .filter_map(|resource| Item::parse(&resource.data).ok())
+            .flat_map(|item| Task::read(&item).contacts)
+            .filter_map(|contact| self.local(&contact.href))
+            .collect();
+        paths.sort();
+        paths.dedup();
+        match self.fetch_people(&paths).await {
+            Ok(people) => {
+                self.people = people
+                    .into_iter()
+                    .map(|person| (person.href.clone(), person))
+                    .collect();
+                self.unread[0] = None;
+            }
+            Err(error) => {
+                self.unread[0] = Some(format!("The linked contacts could not be read: {error}"));
+            }
+        }
+    }
+
+    /// The contact at `href`, a path on this server or its whole address,
+    /// as the address book holds it now.
+    pub async fn person(&mut self, href: &str) -> Result<Person> {
+        let missing = || BoardError::Invalid(format!("no contact at {href}"));
+        let path = self
+            .local(&self.absolute(href.trim()))
+            .ok_or_else(missing)?;
+        self.fetch_people(&[path])
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(missing)
+    }
+
+    /// The contacts whose name, organisation, mail address or number
+    /// contains `text`, from every address book of the account. Less than
+    /// two letters find nobody.
+    pub async fn search_contacts(&mut self, text: &str) -> Result<Vec<Person>> {
+        let text = text.trim();
+        if text.chars().count() < 2 {
+            return Ok(Vec::new());
+        }
+        let books = if let Some(books) = &self.books {
+            books.clone()
+        } else {
+            let books = self.dav.address_books().await?;
+            self.books.insert(books).clone()
+        };
+        if books.is_empty() {
+            return Err(BoardError::Invalid(
+                "The server offers this account no address book to search.".into(),
+            ));
+        }
+        let mut found: Vec<Person> = Vec::new();
+        let mut failed = None;
+        for book in &books {
+            match self
+                .dav
+                .search_contacts(&book.href, text, FOUND_AT_MOST)
+                .await
+            {
+                Ok(resources) => found.extend(resources.iter().filter_map(|resource| {
+                    Person::read(&self.absolute(&resource.href), &resource.data)
+                })),
+                // One address book that cannot be searched does not hide
+                // what the others hold.
+                Err(error) => failed = Some(error),
+            }
+        }
+        if let (true, Some(error)) = (found.is_empty(), failed) {
+            return Err(error.into());
+        }
+        found.sort_by(|a, b| {
+            (a.name.to_lowercase(), &a.href).cmp(&(b.name.to_lowercase(), &b.href))
+        });
+        found.truncate(FOUND_AT_MOST);
+        Ok(found)
+    }
+
+    // ── Appointments: made in one calendar of the account ──────────────
+
+    /// The account's calendars an appointment can be made in.
+    pub async fn calendars(&self) -> Result<Vec<List>> {
+        Ok(self.dav.event_calendars().await?)
+    }
+
+    /// Picks the calendar this list's appointments are made in and read
+    /// from, by its path; `None` takes it away, and the appointments stay
+    /// where they are.
+    pub async fn set_calendar(&mut self, calendar: Option<&str>) -> Result<View> {
+        let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
+        let chosen = match calendar {
+            Some(wanted) => Some(
+                self.calendars()
+                    .await?
+                    .into_iter()
+                    .find(|calendar| same(&calendar.href, wanted))
+                    .ok_or_else(|| {
+                        BoardError::Invalid(format!(
+                            "{wanted} is no calendar of this account that holds appointments"
+                        ))
+                    })?
+                    .href,
+            ),
+            None => None,
+        };
+        let mut settings = self.settings()?;
+        settings.set_calendar(self.dav.list_href(), chosen.clone());
+        settings::save(&self.settings, &settings).map_err(|e| BoardError::Server(e.to_string()))?;
+        self.calendar = chosen;
+        self.read_events().await;
+        Ok(self.view(self.columns()?))
+    }
+
+    /// Reads the appointments of this list's tasks from the chosen calendar.
+    async fn read_events(&mut self) {
+        self.events.clear();
+        self.unread[1] = None;
+        let Some(calendar) = self.calendar.clone() else {
+            return;
+        };
+        match self.dav.linked_events(&calendar).await {
+            Ok(resources) => {
+                self.events = resources.iter().filter_map(Event::read).collect();
+            }
+            Err(error) => {
+                self.unread[1] = Some(format!("The appointments could not be read: {error}"));
+            }
+        }
+    }
+
+    /// Makes an appointment for the card at `href` in the chosen calendar.
+    /// The task itself is not written: the appointment names it.
+    pub async fn schedule(&mut self, href: &str, new: &NewEvent) -> Result<View> {
+        let columns = self.columns()?;
+        let calendar = self.calendar.clone().ok_or_else(|| {
+            BoardError::Invalid(
+                "No calendar is chosen for this list's appointments. Pick one first.".into(),
+            )
+        })?;
+        let resource = self.items.get(href).ok_or(BoardError::Conflict)?;
+        let task = Task::read(&Item::parse(&resource.data).map_err(|_| BoardError::Conflict)?);
+        let uid = Uuid::new_v4().to_string();
+        let item = event::build(&uid, &task.uid, &task.title, new, &task::now())?;
+        let stored = self
+            .dav
+            .create_event(&calendar, &uid, &item.to_string())
+            .await?;
+        self.events.extend(Event::read(&stored));
+        Ok(self.view(columns))
+    }
+
+    /// Deletes an appointment the board shows, if it still carries `etag`.
+    pub async fn unschedule(&mut self, href: &str, etag: &str) -> Result<View> {
+        let at = self
+            .events
+            .iter()
+            .position(|event| event.href == href && event.etag == etag)
+            .ok_or(BoardError::Conflict)?;
+        self.dav.delete_event(href, etag).await?;
+        self.events.remove(at);
+        Ok(self.view(self.columns()?))
+    }
+
     /// The settings file, with the columns of an older one handed to this
     /// list (`Settings::adopt`) and the file rewritten when that happened.
     fn settings(&self) -> Result<settings::Settings> {
@@ -421,11 +680,28 @@ impl Board {
             }
         }
         counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        // The appointments of the tasks on this list, each task's in order.
+        let mut events: BTreeMap<String, Vec<Event>> = BTreeMap::new();
+        for event in &self.events {
+            if cards.iter().any(|card| card.task.uid == event.task) {
+                events
+                    .entry(event.task.clone())
+                    .or_default()
+                    .push(event.clone());
+            }
+        }
+        for of_task in events.values_mut() {
+            of_task.sort_by(|a, b| (&a.start, &a.href).cmp(&(&b.start, &b.href)));
+        }
         View {
             list: self.dav.list_href().to_owned(),
             columns,
             suggestions: counts.into_iter().map(|(name, _)| name).collect(),
             cards,
+            people: self.people.clone(),
+            events,
+            calendar: self.calendar.clone(),
+            problems: self.unread.iter().flatten().cloned().collect(),
         }
     }
 }

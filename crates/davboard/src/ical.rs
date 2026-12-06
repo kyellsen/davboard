@@ -1,4 +1,5 @@
-//! A line-preserving editor for the one VTODO in a calendar object.
+//! A line-preserving editor for the one VTODO in a calendar object — and,
+//! for an appointment the board made or reads, the one VEVENT.
 //!
 //! The board owns a handful of properties of a task and must leave every other
 //! line of the item as the last client wrote it. Both iCalendar crates that
@@ -30,10 +31,13 @@ pub struct Prop<'a> {
     pub value: &'a str,
 }
 
-/// A calendar object that carries a VTODO.
+/// A calendar object that carries a VTODO, or a VEVENT where it was read as
+/// one (`parse_event`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     lines: Vec<Line>,
+    /// The component the properties are read from and written to.
+    kind: &'static str,
 }
 
 /// Why a calendar object cannot be edited as a task.
@@ -42,11 +46,23 @@ pub enum ParseError {
     /// The object holds no `BEGIN:VTODO` … `END:VTODO` pair.
     #[error("the calendar object holds no VTODO")]
     NoTodo,
+    /// The object holds no `BEGIN:VEVENT` … `END:VEVENT` pair.
+    #[error("the calendar object holds no VEVENT")]
+    NoEvent,
 }
 
 impl Item {
-    /// Reads a calendar object; line ends may be CRLF or bare LF.
+    /// Reads a calendar object as a task; line ends may be CRLF or bare LF.
     pub fn parse(text: &str) -> Result<Item, ParseError> {
+        Item::read(text, "VTODO").ok_or(ParseError::NoTodo)
+    }
+
+    /// Reads a calendar object as an appointment: its first VEVENT.
+    pub fn parse_event(text: &str) -> Result<Item, ParseError> {
+        Item::read(text, "VEVENT").ok_or(ParseError::NoEvent)
+    }
+
+    fn read(text: &str, kind: &'static str) -> Option<Item> {
         let mut lines: Vec<Line> = Vec::new();
         for physical in text.split('\n') {
             let physical = physical.strip_suffix('\r').unwrap_or(physical);
@@ -70,11 +86,8 @@ impl Item {
             let end = logical.find([';', ':']).unwrap_or(logical.len());
             line.name = logical[..end].to_ascii_uppercase();
         }
-        let item = Item { lines };
-        if item.todo().is_none() {
-            return Err(ParseError::NoTodo);
-        }
-        Ok(item)
+        let item = Item { lines, kind };
+        item.component().is_some().then_some(item)
     }
 
     /// A new calendar object with an empty VTODO.
@@ -88,10 +101,22 @@ impl Item {
         Item::parse(&text).expect("the skeleton holds a VTODO")
     }
 
-    /// The index range of the first VTODO: its `BEGIN` line and its `END` line.
-    fn todo(&self) -> Option<(usize, usize)> {
+    /// A new calendar object with an empty VEVENT.
+    #[must_use]
+    pub fn new_event(uid: &str, now: &str) -> Item {
+        let text = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//davboard//EN\r\nBEGIN:VEVENT\r\n\
+             UID:{uid}\r\nCREATED:{now}\r\nDTSTAMP:{now}\r\nLAST-MODIFIED:{now}\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        Item::parse_event(&text).expect("the skeleton holds a VEVENT")
+    }
+
+    /// The index range of the first component of this item's kind: its
+    /// `BEGIN` line and its `END` line.
+    fn component(&self) -> Option<(usize, usize)> {
         let is = |line: &Line, name: &str| {
-            line.name == name && unfold(&line.raw)[name.len() + 1..].eq_ignore_ascii_case("VTODO")
+            line.name == name && unfold(&line.raw)[name.len() + 1..].eq_ignore_ascii_case(self.kind)
         };
         let begin = self.lines.iter().position(|l| is(l, "BEGIN"))?;
         let end = begin + self.lines[begin..].iter().position(|l| is(l, "END"))?;
@@ -101,7 +126,7 @@ impl Item {
     /// The indices of the VTODO's own lines called `name`, nested components
     /// (a VALARM) left out.
     fn own(&self, name: &str) -> Vec<usize> {
-        let (begin, end) = self.todo().expect("checked in parse");
+        let (begin, end) = self.component().expect("checked in parse");
         let mut depth = 0usize;
         let mut found = Vec::new();
         for (index, line) in self.lines.iter().enumerate().take(end).skip(begin + 1) {
@@ -155,12 +180,57 @@ impl Item {
             Some(&index) if unfold(&self.lines[index].raw) == logical => {}
             Some(&index) => self.lines[index] = line,
             None => {
-                let (begin, end) = self.todo().expect("checked in parse");
-                let at = (begin + 1..end)
-                    .find(|&i| self.lines[i].name == "BEGIN")
-                    .unwrap_or(end);
+                let at = self.slot();
                 self.lines.insert(at, line);
             }
+        }
+    }
+
+    /// Where a new property goes: in front of the component's first nested
+    /// component, or its end.
+    fn slot(&self) -> usize {
+        let (begin, end) = self.component().expect("checked in parse");
+        (begin + 1..end)
+            .find(|&i| self.lines[i].name == "BEGIN")
+            .unwrap_or(end)
+    }
+
+    /// Makes `name` appear as exactly these `(params, value)` lines, in this
+    /// order — for a property that may stand more than once (`CONTACT`).
+    ///
+    /// Lines that already say so stay byte for byte as they are; otherwise
+    /// all of them are replaced, at the place of the first.
+    pub fn set_all(&mut self, name: &str, props: &[(String, String)]) {
+        let wanted: Vec<String> = props
+            .iter()
+            .map(|(params, value)| {
+                if params.is_empty() {
+                    format!("{name}:{value}")
+                } else {
+                    format!("{name};{params}:{value}")
+                }
+            })
+            .collect();
+        let found = self.own(name);
+        let held: Vec<String> = found
+            .iter()
+            .map(|&index| unfold(&self.lines[index].raw))
+            .collect();
+        if held == wanted {
+            return;
+        }
+        for &index in found.iter().rev() {
+            self.lines.remove(index);
+        }
+        let at = found.first().copied().unwrap_or_else(|| self.slot());
+        for (offset, logical) in wanted.iter().enumerate() {
+            self.lines.insert(
+                at + offset,
+                Line {
+                    raw: fold(logical),
+                    name: name.to_owned(),
+                },
+            );
         }
     }
 
@@ -190,7 +260,8 @@ impl fmt::Display for Item {
 
 /// Splits an unfolded content line at the first colon outside a quoted
 /// parameter value.
-fn split(logical: &str) -> Prop<'_> {
+#[must_use]
+pub fn split(logical: &str) -> Prop<'_> {
     let mut quoted = false;
     let mut name_end = None;
     for (index, ch) in logical.char_indices() {
@@ -211,6 +282,31 @@ fn split(logical: &str) -> Prop<'_> {
         params: "",
         value: "",
     }
+}
+
+/// The value of the parameter `name` in a property's parameter text, without
+/// its quotes; parameter names compare without regard to case.
+#[must_use]
+pub fn param(params: &str, name: &str) -> Option<String> {
+    let mut quoted = false;
+    let mut start = 0;
+    let mut parts = Vec::new();
+    for (index, ch) in params.char_indices() {
+        match ch {
+            '"' => quoted = !quoted,
+            ';' if !quoted => {
+                parts.push(&params[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&params[start..]);
+    parts.into_iter().find_map(|part| {
+        let (key, value) = part.split_once('=')?;
+        key.eq_ignore_ascii_case(name)
+            .then(|| value.trim_matches('"').to_owned())
+    })
 }
 
 /// Joins the physical lines of a folded content line.
@@ -438,5 +534,51 @@ mod tests {
     fn an_event_is_not_a_task() {
         let source = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:1\nEND:VEVENT\nEND:VCALENDAR\n";
         assert_eq!(Item::parse(source), Err(ParseError::NoTodo));
+        // Read as an appointment, its properties are the event's.
+        let event = Item::parse_event(source).unwrap();
+        assert_eq!(event.first("UID").unwrap().1, "1");
+        let task = "BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:1\nEND:VTODO\nEND:VCALENDAR\n";
+        assert_eq!(Item::parse_event(task), Err(ParseError::NoEvent));
+    }
+
+    #[test]
+    fn a_property_that_stands_more_than_once_is_set_as_a_whole() {
+        let source = "BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:1\nCONTACT:Kim\nSUMMARY:x\n\
+                      CONTACT;ALTREP=\"https://dav.example.org/a.vcf\":Jo\nEND:VTODO\nEND:VCALENDAR\n";
+        let pair = |params: &str, value: &str| (params.to_owned(), value.to_owned());
+        let jo = pair("ALTREP=\"https://dav.example.org/a.vcf\"", "Jo");
+
+        // What it says already stays as received.
+        let mut same = Item::parse(source).unwrap();
+        same.set_all("CONTACT", &[pair("", "Kim"), jo.clone()]);
+        assert_eq!(same, Item::parse(source).unwrap());
+
+        // Anything else replaces all of them, where the first one stood.
+        let mut item = Item::parse(source).unwrap();
+        item.set_all("CONTACT", &[jo.clone(), pair("", "Alex")]);
+        assert_eq!(
+            item.logical_lines()[2..6],
+            [
+                "UID:1",
+                "CONTACT;ALTREP=\"https://dav.example.org/a.vcf\":Jo",
+                "CONTACT:Alex",
+                "SUMMARY:x",
+            ]
+        );
+        item.set_all("CONTACT", &[]);
+        assert_eq!(item.all("CONTACT"), Vec::<String>::new());
+        item.set_all("CONTACT", &[jo]);
+        assert_eq!(item.all("CONTACT").len(), 1);
+    }
+
+    #[test]
+    fn a_parameter_is_read_by_name_without_its_quotes() {
+        let params = "CN=\"a;b\";altrep=\"https://dav.example.org/x.vcf\";X=1";
+        assert_eq!(
+            param(params, "ALTREP").as_deref(),
+            Some("https://dav.example.org/x.vcf")
+        );
+        assert_eq!(param(params, "CN").as_deref(), Some("a;b"));
+        assert_eq!(param(params, "TZID"), None);
     }
 }

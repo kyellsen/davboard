@@ -9,7 +9,8 @@ The board holds no task. Every load reads the list from the server, every
 change is one conditional write, and what the page shows afterwards is what
 the server answered. What davboard stores is who is signed in
 (`account.json`, §7) and `davboard.json`: the names of the columns of each
-task list, in order, under the list's path. A file from before lists had
+task list, in order, and the calendar its appointments are made in (§10),
+under the list's path. A file from before lists had
 columns of their own names them at the top; the first list that reads it
 takes them, and the file is rewritten (`Settings::adopt`).
 
@@ -54,7 +55,7 @@ tasks come after open ones.
 
 | Layer | Modules | Knows |
 |---|---|---|
-| Core | `ical`, `task`, `order`, `stage`, `dav`, `board`, `settings` | CalDAV and the rules — nothing about a browser, a terminal or a keyring |
+| Core | `ical`, `task`, `order`, `stage`, `vcard`, `event`, `dav`, `board`, `settings` | CalDAV, CardDAV and the rules — nothing about a browser, a terminal or a keyring |
 | Session | `account`, `secrets`, `login`, `session`, `setup` | who is signed in, where the password is, how to sign in and out |
 | Shells | `server` (the page on `127.0.0.1`), `cli` (JSON on the command line) | how one kind of caller asks |
 
@@ -93,8 +94,8 @@ the server never answers. The page gets a `Content-Security-Policy` of
 A task on the server carries more than the board shows: alarms with Apple's
 location data, recurrence rules, attendees, time zones, properties of clients
 that do not exist yet. The board owns `SUMMARY`, `DESCRIPTION`, `DUE`,
-`STATUS` with `COMPLETED` and `PERCENT-COMPLETE`, `CATEGORIES`,
-`X-APPLE-SORT-ORDER`, and the stamps `LAST-MODIFIED` and `DTSTAMP` every
+`STATUS` with `COMPLETED` and `PERCENT-COMPLETE`, `CATEGORIES`, `CONTACT`
+(§9), `X-APPLE-SORT-ORDER`, and the stamps `LAST-MODIFIED` and `DTSTAMP` every
 writer owes. `DTSTART` follows `DUE` only where it was its exact copy, which
 is how Apple Reminders writes a due date. Every other line goes back byte for
 byte, folds included. `SEQUENCE` is left alone: it counts revisions for
@@ -249,3 +250,70 @@ binary. It is a development dependency and no part of the app.
 **Why Radicale and not a mock:** conditional writes, ETags and discovery are
 what the board depends on, and only a real server answers them the way a
 server does.
+
+## 9. A contact is read from the address book and named on the task
+
+A task says whom it is about with the property iCalendar has for that:
+
+```
+CONTACT;ALTREP="https://cloud.example.org/remote.php/dav/addressbooks/users/kim/contacts/1.vcf":Kim Petersen
+```
+
+`CONTACT` holds a name; `ALTREP` points at "an alternate representation",
+and a vCard is the standard's own example of one (RFC 5545 §3.8.4.2). The
+board owns the property (§3): linking and unlinking rewrite these lines and
+no other.
+
+- **The name travels with the link.** A card says whom it is for even where
+  the address is on another server, the contact was deleted, or the address
+  book cannot be read. Number, mail and postal address are never copied onto
+  the task: they are read from the vCard on every load, so they are the ones
+  the phone has now.
+- **Why not `ATTENDEE`:** it makes the task a scheduling object, and a server
+  may send the person an invitation. **Why not an `X-` property:** no other
+  client would ever show it. **Why not a line on the vCard:** that would be a
+  write to the address book.
+- **The address book is read, never written.** `vcard.rs` is a reader of the
+  few properties a card shows and has no writer; `dav.rs` has no request that
+  changes an address book. **Why:** the prime directive, one step further —
+  a board that only reads cannot damage a contact.
+- **The search runs on the server** (`Dav::search_contacts`): an
+  `addressbook-query` whose text has to be contained in `FN`, `ORG`,
+  `EMAIL`, `TEL` or `NICKNAME`, limited to twenty, asking for the properties
+  the board shows and no photograph. The contacts the list's tasks link to
+  are fetched on a load with one `addressbook-multiget` per address book,
+  and only where a task links one. **Why:** an address book can hold
+  thousands of cards, and downloading it to search it would be the copy §1
+  rules out. Which address books there are is asked once per board.
+- **What cannot be read beside the tasks never fails the board.** The view
+  carries a sentence instead (`View::problems`), and the cards show the
+  names their links carry.
+
+## 10. An appointment is an event that names its task
+
+An appointment made from a card is a `VEVENT` in a calendar of the account,
+picked per task list and kept in `davboard.json`. The link is one line of
+the event, `RELATED-TO:<the task's UID>`; the task is not written at all.
+
+- **Why the event points at the task, and not the task at the event:** a
+  task list read by another client looks exactly as it did, the board owns
+  no further property of a task, and an appointment deleted on the phone
+  leaves nothing behind that points nowhere.
+- **The board makes, shows and deletes an appointment — and never changes
+  one** (`event.rs`). Once stored it is the calendar's: the phone moves it,
+  another client gives it an alarm or invites someone, and the board reads
+  what it says now. So there is no owned-property list for events and no
+  line-preserving edit to prove. A delete carries the ETag the page saw
+  (§4).
+- **Reading is one query per load:** a `calendar-query` for the events of
+  that calendar that carry a `RELATED-TO` at all (`Dav::linked_events`),
+  not the calendar. Without a chosen calendar there is no request.
+- **A time is written as a UTC instant, a day as `VALUE=DATE`**, like a due
+  date (`task.rs`); an event another client moved into a time zone is read
+  through the system's time-zone database. Without an end an appointment
+  lasts an hour, or the one day.
+- **Why not the task's own `DTSTART` and `DUE`:** a due date is a deadline,
+  an appointment a slot in the day, and a job has both. And the calendars
+  of the phones show events, not tasks.
+
+Not verified on a Nextcloud: ROADMAP.md.

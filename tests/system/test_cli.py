@@ -151,6 +151,109 @@ def test_a_card_goes_through_its_whole_life(cli: Cli) -> None:
     assert uid not in {card["uid"] for card in cli.ok("cards", "--all")["cards"]}
 
 
+def test_a_card_is_linked_to_a_contact_of_the_address_book(cli: Cli) -> None:
+    cli.caldav.make_book(name="Kontakte")
+    addresses = {name: cli.caldav.put_contact(name, card) for name, card in samples.vcards()}
+    kept = cli.caldav.request("GET", f"{testserver.BOOK_PATH}thomsen.vcf")
+
+    found = cli.ok("contacts", "thomsen")["contacts"]
+    assert [(person["name"], person["org"]) for person in found] == [("Jo Thomsen", "Hof Thomsen")]
+    jo = found[0]
+    assert jo["href"] == addresses["thomsen.vcf"]
+    assert jo["phones"] == [{"value": "+49 30 23125 102", "kinds": ["cell"]}]
+    assert jo["addresses"] == ["Hofweg 2, 12345 Lindenau"]
+    # A number and a mail address find people too; one letter finds nobody.
+    assert len(cli.ok("contacts", "23125")["contacts"]) == len(samples.PEOPLE)
+    assert cli.ok("contacts", "j") == {"contacts": []}
+
+    card = cli.ok("cards", "--column", "TERMIN")["cards"][0]
+    assert card["contacts"] == []
+    # Linked by the path alone, the task carries the whole address.
+    linked = cli.ok("edit", card["uid"], "--add-contact", f"{testserver.BOOK_PATH}thomsen.vcf")
+    assert linked["contacts"] == [{"name": "Jo Thomsen", "href": jo["href"]}]
+    listed = cli.ok("cards", "--column", "TERMIN")
+    assert listed["people"] == [jo]
+    assert listed["problems"] == []
+    stored = cli.caldav.request("GET", card["href"]).decode().replace("\r\n ", "")
+    assert f'CONTACT;ALTREP="{jo["href"]}":Jo Thomsen' in stored
+
+    code, failure = cli.run("edit", card["uid"], "--add-contact", "/demo/contacts/nobody.vcf")
+    assert (code, failure["error"]) == (7, "invalid")
+    # Linking the same contact again changes nothing; the name unlinks it.
+    again = cli.ok("edit", card["uid"], "--add-contact", jo["href"])
+    assert again["contacts"] == linked["contacts"]
+    assert cli.ok("edit", card["uid"], "--remove-contact", "jo thomsen")["contacts"] == []
+    assert "CONTACT" not in cli.caldav.request("GET", card["href"]).decode()
+
+    # The address book was read and nothing else.
+    assert cli.caldav.request("GET", f"{testserver.BOOK_PATH}thomsen.vcf") == kept
+
+
+def test_an_appointment_is_made_for_a_card_and_deleted_again(cli: Cli) -> None:
+    card = cli.ok("cards", "--column", "TERMIN")["cards"][0]
+    before = cli.caldav.request("GET", card["href"])
+
+    # No calendar holds appointments yet, and none is chosen.
+    assert cli.ok("calendars") == []
+    code, failure = cli.run("schedule", card["uid"], "--start", "2027-02-03")
+    assert (code, failure["error"]) == (7, "invalid")
+
+    cli.caldav.make_calendar(name="Termine")
+    offered = {
+        "chosen": False,
+        "href": testserver.CALENDAR_PATH,
+        "name": "Termine",
+        "color": "#b5651d",
+    }
+    assert cli.ok("calendars") == [offered]
+    code, failure = cli.run("calendars", "use", "Nirgends")
+    assert (code, failure["error"]) == (6, "not_found")
+    assert cli.ok("calendars", "use", "termine") == [{**offered, "chosen": True}]
+
+    made = cli.ok(
+        "schedule",
+        card["uid"],
+        "--start",
+        "2027-02-03T08:00:00Z",
+        "--end",
+        "2027-02-03T10:30:00Z",
+        "--location",
+        "Hofweg 2, 12345 Lindenau",
+    )
+    assert (made["title"], made["task"]) == (card["title"], card["uid"])
+    assert (made["start"], made["end"]) == ("2027-02-03T08:00:00Z", "2027-02-03T10:30:00Z")
+    assert made["href"].startswith(testserver.CALENDAR_PATH)
+    whole_day = cli.ok("schedule", card["uid"], "--start", "2027-02-05")
+    assert (whole_day["start"], whole_day["end"]) == ("2027-02-05", "2027-02-05")
+
+    # The card lists its appointments, the earliest first; the task is as it was.
+    listed = cli.ok("cards", "--column", "TERMIN")
+    assert listed["calendar"] == testserver.CALENDAR_PATH
+    assert listed["events"] == {card["uid"]: [made, whole_day]}
+    assert cli.caldav.request("GET", card["href"]) == before
+    event = cli.caldav.request("GET", made["href"]).decode()
+    assert f"RELATED-TO:{card['uid']}" in event
+    assert "LOCATION:Hofweg 2\\, 12345 Lindenau" in event
+
+    code, failure = cli.run("schedule", card["uid"], "--start", "2027-02-03", "--end", "2027-02-01")
+    assert (code, failure["error"]) == (7, "invalid")
+    code, failure = cli.run("unschedule", made["uid"], "--if-etag", "stale")
+    assert (code, failure["error"]) == (5, "conflict")
+    assert cli.ok("unschedule", made["uid"]) == {
+        "deleted": made["uid"],
+        "title": card["title"],
+        "start": made["start"],
+    }
+    assert cli.ok("cards", "--column", "TERMIN")["events"] == {card["uid"]: [whole_day]}
+    code, failure = cli.run("unschedule", made["uid"])
+    assert (code, failure["error"]) == (6, "not_found")
+
+    # Without the calendar the appointment stays where it is and is not shown.
+    assert cli.ok("calendars", "clear") == [offered]
+    assert cli.ok("cards", "--column", "TERMIN")["events"] == {}
+    assert cli.caldav.request("GET", whole_day["href"])
+
+
 def test_columns_are_changed_from_the_command_line(cli: Cli) -> None:
     assert cli.ok("columns", "add", "RECHNUNG")["columns"] == [*COLUMNS, "RECHNUNG"]
     # RECHNUNG was a keyword without a column; now its card stands in it.

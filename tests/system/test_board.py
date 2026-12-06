@@ -134,6 +134,58 @@ def test_the_board_serves_the_list_in_its_columns(board: Board) -> None:
     assert by_title["Seilprüfung dokumentieren"] is None
 
 
+def test_the_page_links_a_contact_and_makes_an_appointment(board: Board) -> None:
+    board.caldav.make_book(name="Kontakte")
+    for name, vcard in samples.vcards():
+        board.caldav.put_contact(name, vcard)
+    board.caldav.make_calendar(name="Termine")
+    card = board.card("TERMIN Thomsen Fällung Fichte")
+
+    status, found = board.call("POST", "/api/contacts/search", {"text": "thomsen"})
+    assert (status, [person["name"] for person in found["contacts"]]) == (200, ["Jo Thomsen"])
+    jo = found["contacts"][0]
+    status, view = board.call(
+        "PATCH",
+        "/api/tasks",
+        {
+            "href": card["href"],
+            "etag": card["etag"],
+            "changes": {"contacts": [{"name": jo["name"], "href": jo["href"]}]},
+        },
+    )
+    assert status == 200, view
+    assert view["people"] == {jo["href"]: jo}
+    assert board.card(card["title"])["contacts"] == [{"name": "Jo Thomsen", "href": jo["href"]}]
+
+    status, offered = board.call("GET", "/api/calendars")
+    assert (status, [entry["name"] for entry in offered["calendars"]]) == (200, ["Termine"])
+    status, view = board.call("POST", "/api/events", {"href": card["href"], "event": {}})
+    assert status == 422, view
+    status, view = board.call("PUT", "/api/calendar", {"href": testserver.CALENDAR_PATH})
+    assert (status, view["calendar"]) == (200, testserver.CALENDAR_PATH)
+    status, view = board.call(
+        "POST",
+        "/api/events",
+        {"href": card["href"], "event": {"start": "2027-02-03T08:00:00Z", "location": "Lindenau"}},
+    )
+    assert status == 200, view
+    (event,) = view["events"][card["uid"]]
+    assert (event["start"], event["end"], event["location"]) == (
+        "2027-02-03T08:00:00Z",
+        "2027-02-03T09:00:00Z",
+        "Lindenau",
+    )
+
+    status, _ = board.call("DELETE", "/api/events", {"href": event["href"], "etag": "stale"})
+    assert status == 409
+    status, view = board.call(
+        "DELETE", "/api/events", {"href": event["href"], "etag": event["etag"]}
+    )
+    assert (status, view["events"]) == (200, {})
+    status, view = board.call("PUT", "/api/calendar", {"href": None})
+    assert (status, view["calendar"]) == (200, None)
+
+
 def test_cards_carry_their_last_change_and_completed_ones_come_last(board: Board) -> None:
     _, view = board.call("GET", "/api/board")
 
