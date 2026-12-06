@@ -29,7 +29,7 @@
       The board opens in your web browser and is served on this computer only.
     </p>
   </description>
-  <launchable type="desktop-id">io.github.kyellsen.davboard.desktop</launchable>
+  <launchable type="desktop-id">davboard.desktop</launchable>
   <url type="homepage">https://github.com/kyellsen/davboard</url>
   <url type="bugtracker">https://github.com/kyellsen/davboard/issues</url>
   <url type="vcs-browser">https://github.com/kyellsen/davboard</url>
