@@ -55,7 +55,7 @@ davboard cards                    # every open card, with its column
 davboard cards --column ANGEBOT   # one column (the name's case does not matter)
 davboard cards --no-column        # what stands in no column
 davboard cards --all              # completed cards too
-davboard columns                  # the columns in order, and tags or first words in capitals that could become one
+davboard columns                  # the columns in order, and tags or first words in capitals (three letters or more) that could become one
 davboard stage-rule               # where this list reads a card's column from: title or tags
 ```
 

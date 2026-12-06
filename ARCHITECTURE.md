@@ -189,8 +189,9 @@ The rules are in `stage.rs` and, for the user, in the README. The reasons:
   (decided 2026-12-06). `PV Anlage planen`, `DHL Paket abholen`, `TÜV Auto`
   stand where their tags put them, and a load writes nothing for the word.
   Such a word is offered as a column (`View::suggestions`, computed when the
-  view is read), and once the column exists the next load mirrors it like
-  any keyword, so a stage typed on the phone still becomes a column without
+  view is read) from three letters on, since one of two is an abbreviation
+  more often than a stage; once the column exists the next load mirrors it
+  like any keyword, so a stage typed on the phone still becomes a column without
   the board writing first. Tags the earlier rule wrote stay: they may be the
   user's by now. **Why:** every first word of two capitals used to be a
   stage. It was written into the tags on load, took every other column's tag

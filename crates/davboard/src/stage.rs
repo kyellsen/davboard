@@ -15,7 +15,8 @@
 //! Paket abholen`) is no keyword: the tags decide, and nothing is written for
 //! that word. It may be an abbreviation, and a tag written for it would be a
 //! change nobody asked for, on every list that is opened. It becomes a
-//! keyword once a column of that name exists; the board offers it as one.
+//! keyword once a column of that name exists; the board offers it as one
+//! from three letters on (`suggested_capitals`).
 //!
 //! A column's tag is taken from a task only when the task changes its stage:
 //! by a drag, or by a first word retyped on another device, which shows as a
@@ -87,6 +88,19 @@ pub fn capitals(title: &str) -> Option<&str> {
     let word = title.split_whitespace().next()?;
     let letters = word.chars().count();
     (letters >= 2 && word.chars().all(|c| c.is_alphabetic() && c.is_uppercase())).then_some(word)
+}
+
+/// The fewest letters a first word in capitals needs to be offered as a
+/// column. A word of two (`PV`, `OK`) is an abbreviation far more often
+/// than a stage; it can still be a column when the user types it in.
+pub const SUGGESTED_LETTERS: usize = 3;
+
+/// The first word in capitals of a title, when it is long enough to be
+/// offered as a column (`View::suggestions`). Tags are offered whatever
+/// their length.
+#[must_use]
+pub fn suggested_capitals(title: &str) -> Option<&str> {
+    capitals(title).filter(|word| word.chars().count() >= SUGGESTED_LETTERS)
 }
 
 /// Whether `name` can be a column: one word of at least two letters, so its
@@ -300,6 +314,17 @@ mod tests {
         assert_eq!(capitals("A4 Papier"), None);
         assert_eq!(capitals("Müller ANGEBOT"), None);
         assert_eq!(capitals(""), None);
+    }
+
+    #[test]
+    fn capitals_are_offered_as_a_column_from_three_letters_on() {
+        assert_eq!(suggested_capitals("TÜV Auto"), Some("TÜV"));
+        assert_eq!(suggested_capitals("RECHNUNG Schmidt"), Some("RECHNUNG"));
+        assert_eq!(suggested_capitals("PV Anlage planen"), None);
+        assert_eq!(suggested_capitals("OK"), None);
+        assert_eq!(suggested_capitals("Rechnung Schmidt"), None);
+        // Two letters are still a column when the user names one.
+        assert!(is_column_name("PV"));
     }
 
     #[test]

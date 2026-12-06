@@ -59,7 +59,7 @@ pub struct View {
     pub stage_rule: Rule,
     /// What could be a column and is none yet, the most used first: tags of
     /// open tasks, and under the `title` rule the first words in capitals of
-    /// their titles.
+    /// their titles from three letters on (`stage::suggested_capitals`).
     pub suggestions: Vec<String>,
     /// Every task, in manual order.
     pub cards: Vec<Card>,
@@ -855,7 +855,7 @@ impl Board {
         let mut counts: Vec<(String, usize)> = Vec::new();
         for card in cards.iter().filter(|c| !c.task.completed) {
             let capitals = match rule {
-                Rule::Title => stage::capitals(&card.task.title),
+                Rule::Title => stage::suggested_capitals(&card.task.title),
                 Rule::Tags => None,
             };
             let mut named: Vec<&str> = Vec::new();

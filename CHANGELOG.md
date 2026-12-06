@@ -35,6 +35,10 @@ was set, and 0.3.0 is still being added to. What is open is in
 
 - Switching the list asks the server once, and the overview of the lists
   three times.
+- A first word in capitals is offered as a column from three letters on:
+  `PV` or `OK` in front of a title is no longer suggested. Tags in use are
+  offered whatever their length, and a column of two letters can still be
+  made by typing it.
 - The project is under the MIT licence.
 
 ### Fixed

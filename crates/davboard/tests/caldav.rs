@@ -522,7 +522,7 @@ async fn the_stage_rules_place_cards_and_loading_writes_only_what_rule_1_demands
         .put("b", "SUMMARY:Thomsen Fichte\nCATEGORIES:Privat,anfrage")
         .await;
     let plain = server
-        .put("c", "SUMMARY:Säge warten\nCATEGORIES:Werkstatt")
+        .put("c", "SUMMARY:Säge warten\nCATEGORIES:Werkstatt,EG")
         .await;
     let unknown = server.put("d", "SUMMARY:RECHNUNG Schmidt").await;
     let done = server
@@ -581,7 +581,9 @@ async fn the_stage_rules_place_cards_and_loading_writes_only_what_rule_1_demands
     );
     // Rule 3: the catch-all.
     assert_eq!(card(&view, "Säge warten").column, None);
-    assert_eq!(view.suggestions, ["Privat", "PV", "RECHNUNG", "Werkstatt"]);
+    // A tag is offered whatever its length; a word in capitals from three
+    // letters on, so `PV` is not.
+    assert_eq!(view.suggestions, ["Privat", "EG", "RECHNUNG", "Werkstatt"]);
     // Tasks that needed nothing, and the completed one, were not written.
     assert_eq!(
         [

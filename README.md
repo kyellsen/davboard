@@ -220,9 +220,10 @@ and keeps the tag as a label.
 
 A first word in capitals that names no column is just a word: `PV Anlage
 prüfen` stands where its tags put it, and the board writes nothing for
-`PV`. It is offered as a new column; once the column exists, the card
-stands in it. Dragged into ANGEBOT it becomes `ANGEBOT PV Anlage prüfen`: a
-word in capitals that names no column is never taken away.
+`PV`. From three letters on (`TÜV`, not `PV`) such a word is offered as a
+new column; once a column of that name exists, the card stands in it.
+Dragged into ANGEBOT it becomes `ANGEBOT PV Anlage prüfen`: a word in
+capitals that names no column is never taken away.
 
 ### Tags only
 
