@@ -15,7 +15,8 @@ use hyper_util::{
 pub type Connector = HttpsConnector<HttpConnector>;
 pub type Client = Legacy<Connector, String>;
 
-const TIMEOUT: Duration = Duration::from_secs(20);
+/// How long any request waits for its answer, here and in `dav.rs`.
+pub const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The connector both clients use: the system's root certificates, HTTP/1.
 pub fn connector() -> Result<Connector, String> {

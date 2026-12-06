@@ -34,6 +34,15 @@ tasks beyond the page's picture would be the second copy this section rules
 out, and the wait it was meant to hide was requests nobody needed
 (LOGBOOK.md, 2026-12-06).
 
+**A request waits twenty seconds for its answer, and is not sent again**
+(`net::TIMEOUT`, `Dav::in_time`): every CalDAV and CardDAV request, like the
+sign-in's own. Running out is a server that cannot be reached, with the
+sentence that it did not answer in time. **Why:** a server that takes the
+connection and then says nothing — a proxy with a dead upstream, a laptop
+that woke on another network — used to hold the page and the command for as
+long as it liked. No retry: a write that got no answer may have been stored
+all the same, so what comes next is a reload, and that is the user's.
+
 **A change shows before the server has answered** (`run` in
 `web/src/lib/Board.svelte`): the page lays what is on its way over the
 server's last answer — the new card, the new title, the card in its new

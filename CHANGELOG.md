@@ -52,6 +52,9 @@ was set, and 0.3.0 is still being added to. What is open is in
   403.
 - A change the server answers with 403 says "The server did not allow the
   change." (`denied`) instead of an unexplained server error.
+- A server that takes the connection and never answers no longer holds the
+  board or a command for ever: after twenty seconds the request ends with
+  the sentence that the server did not answer in time.
 - A list still loads when the server refuses a write that brings a task's
   tags in line with its title: the task is shown as it stands, and one
   sentence says how many were left and why. One such refusal used to make

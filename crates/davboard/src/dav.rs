@@ -2,6 +2,8 @@
 //! on the same account, the address books a task's contact is looked up in
 //! and the calendar an appointment is made in.
 
+use std::{fmt::Display, future::Future, time::Duration};
+
 use http::{Method, Request, StatusCode, Uri, response::Parts};
 use libdav::{
     CalDavClient, Depth, PropertyName,
@@ -279,7 +281,7 @@ pub enum DavError {
     Server(String),
 }
 
-fn failed<E: std::fmt::Display>(what: &str) -> impl FnOnce(WebDavError<E>) -> DavError + '_ {
+fn failed<E: Display>(what: &str) -> impl FnOnce(WebDavError<E>) -> DavError + '_ {
     move |error| match error {
         WebDavError::PreconditionFailed(_)
         | WebDavError::BadStatusCode(StatusCode::PRECONDITION_FAILED | StatusCode::NOT_FOUND) => {
@@ -294,7 +296,7 @@ fn failed<E: std::fmt::Display>(what: &str) -> impl FnOnce(WebDavError<E>) -> Da
 
 /// `failed` for a write: a status the server refuses it with is told apart
 /// from a server that cannot be reached.
-fn refused<E: std::fmt::Display>(what: &str) -> impl FnOnce(WebDavError<E>) -> DavError + '_ {
+fn refused<E: Display>(what: &str) -> impl FnOnce(WebDavError<E>) -> DavError + '_ {
     move |error| match error {
         WebDavError::BadStatusCode(status)
             if !matches!(
@@ -312,6 +314,8 @@ fn refused<E: std::fmt::Display>(what: &str) -> impl FnOnce(WebDavError<E>) -> D
 pub struct Dav {
     client: CalDavClient<Http>,
     list: String,
+    /// How long one request waits for the server's answer.
+    timeout: Duration,
 }
 
 impl Dav {
@@ -324,7 +328,48 @@ impl Dav {
         Dav {
             client: CalDavClient::new(WebDavClient::new(url.clone(), http)),
             list: collection(list),
+            timeout: net::TIMEOUT,
         }
+    }
+
+    /// The same client with another wait for an answer than `net::TIMEOUT`:
+    /// a test of a server that never answers cannot wait that long.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Dav {
+        self.timeout = timeout;
+        self
+    }
+
+    /// The answer to one request, if it comes in time. A server that takes
+    /// the connection and then says nothing would otherwise hold the board
+    /// for as long as it likes; nothing is tried a second time.
+    async fn in_time<T>(&self, what: &str, answer: impl Future<Output = T>) -> Result<T, DavError> {
+        tokio::time::timeout(self.timeout, answer)
+            .await
+            .map_err(|_| {
+                DavError::Server(format!(
+                    "{what}: the server did not answer within {} seconds",
+                    self.timeout.as_secs_f32()
+                ))
+            })
+    }
+
+    /// The answer to a request that reads.
+    async fn read<T, E: Display>(
+        &self,
+        what: &str,
+        answer: impl Future<Output = Result<T, WebDavError<E>>>,
+    ) -> Result<T, DavError> {
+        self.in_time(what, answer).await?.map_err(failed(what))
+    }
+
+    /// The answer to a request that writes.
+    async fn write<T, E: Display>(
+        &self,
+        what: &str,
+        answer: impl Future<Output = Result<T, WebDavError<E>>>,
+    ) -> Result<T, DavError> {
+        self.in_time(what, answer).await?.map_err(refused(what))
     }
 
     /// The path of the task list.
@@ -335,11 +380,8 @@ impl Dav {
 
     /// Every calendar object of the list.
     pub async fn list(&self) -> Result<Vec<Resource>, DavError> {
-        let found = self
-            .client
-            .request(GetCalendarResources::new(&self.list))
-            .await
-            .map_err(failed("reading the task list"))?;
+        let asked = self.client.request(GetCalendarResources::new(&self.list));
+        let found = self.read("reading the task list", asked).await?;
         Ok(found.resources.into_iter().filter_map(resource).collect())
     }
 
@@ -355,11 +397,8 @@ impl Dav {
         href: &str,
         what: &'static str,
     ) -> Result<Resource, DavError> {
-        let found = self
-            .client
-            .request(GetCalendarResources::new(collection).with_hrefs([href]))
-            .await
-            .map_err(failed(what))?;
+        let asked = GetCalendarResources::new(collection).with_hrefs([href]);
+        let found = self.read(what, self.client.request(asked)).await?;
         found
             .resources
             .into_iter()
@@ -370,10 +409,9 @@ impl Dav {
     /// Stores a new calendar object under `<uid>.ics`; fails if it exists.
     pub async fn create(&self, uid: &str, data: &str) -> Result<Resource, DavError> {
         let href = format!("{}{uid}.ics", self.list);
-        self.client
-            .request(PutResource::new(&href).create(data, CALENDAR))
-            .await
-            .map_err(refused("creating the task"))?;
+        let put = PutResource::new(&href).create(data, CALENDAR);
+        self.write("creating the task", self.client.request(put))
+            .await?;
         self.fetch(&href).await
     }
 
@@ -382,19 +420,17 @@ impl Dav {
     /// The object is read back afterwards: a server may store other bytes
     /// than it was sent, and the next edit has to start from what it holds.
     pub async fn update(&self, href: &str, etag: &str, data: &str) -> Result<Resource, DavError> {
-        self.client
-            .request(PutResource::new(href).update(data, CALENDAR, etag))
-            .await
-            .map_err(refused("writing the task"))?;
+        let put = PutResource::new(href).update(data, CALENDAR, etag);
+        self.write("writing the task", self.client.request(put))
+            .await?;
         self.fetch(href).await
     }
 
     /// Deletes a calendar object if it still carries `etag`.
     pub async fn delete(&self, href: &str, etag: &str) -> Result<(), DavError> {
-        self.client
-            .request(Delete::new(href).with_etag(etag))
-            .await
-            .map_err(refused("deleting the task"))?;
+        let delete = Delete::new(href).with_etag(etag);
+        self.write("deleting the task", self.client.request(delete))
+            .await?;
         Ok(())
     }
 
@@ -408,10 +444,11 @@ impl Dav {
         let asked = Propfind::new(&href)
             .with_properties(&wanted)
             .with_depth(Depth::Zero);
-        let answer = match self.client.request(asked).await {
+        let what = "reading the task list";
+        let answer = match self.in_time(what, self.client.request(asked)).await? {
             Ok(answer) => answer,
             Err(WebDavError::BadStatusCode(StatusCode::NOT_FOUND)) => return Ok(None),
-            Err(error) => return Err(failed("reading the task list")(error)),
+            Err(error) => return Err(failed(what)(error)),
         };
         let unreadable =
             |e: ParseResponseError| DavError::Server(format!("reading the task list: {e}"));
@@ -457,10 +494,10 @@ impl Dav {
 
     /// The account, as the server names it.
     async fn principal(&self) -> Result<Option<Uri>, DavError> {
-        self.client
-            .find_current_user_principal()
-            .await
-            .map_err(|e| DavError::Server(format!("finding the account: {e}")))
+        let what = "finding the account";
+        self.in_time(what, self.client.find_current_user_principal())
+            .await?
+            .map_err(|e| DavError::Server(format!("{what}: {e}")))
     }
 
     /// The account's address books, found by way of the principal and its
@@ -468,21 +505,19 @@ impl Dav {
     pub async fn address_books(&self) -> Result<Vec<Book>, DavError> {
         let homes = match self.principal().await? {
             Some(principal) => {
-                self.client
-                    .request(FindAddressBookHomeSet::new(principal.path()))
-                    .await
-                    .map_err(failed("finding the address books"))?
+                let asked = FindAddressBookHomeSet::new(principal.path());
+                self.read("finding the address books", self.client.request(asked))
+                    .await?
                     .home_sets
             }
             None => Vec::new(),
         };
         let mut books = Vec::new();
         for home in homes {
+            let asked = FindAddressBooks::new(home.path());
             let found = self
-                .client
-                .request(FindAddressBooks::new(home.path()))
-                .await
-                .map_err(failed("listing the address books"))?;
+                .read("listing the address books", self.client.request(asked))
+                .await?;
             for book in found.addressbooks {
                 let name = book
                     .properties
@@ -509,14 +544,13 @@ impl Dav {
                 .iter()
                 .map(|href| XmlNode::new(&names::HREF).with_text(href)),
         );
-        self.client
-            .request(Report {
-                collection: book,
-                body: multiget.render_node(),
-                data: &names::ADDRESS_DATA,
-            })
+        let asked = Report {
+            collection: book,
+            body: multiget.render_node(),
+            data: &names::ADDRESS_DATA,
+        };
+        self.read("reading the contacts", self.client.request(asked))
             .await
-            .map_err(failed("reading the contacts"))
     }
 
     /// The contacts of the address book at `book` whose name, organisation,
@@ -552,14 +586,13 @@ impl Dav {
             XmlNode::new(&CARD_LIMIT)
                 .with_children(vec![XmlNode::new(&CARD_NRESULTS).with_text(&limit)]),
         ]);
-        self.client
-            .request(Report {
-                collection: book,
-                body: query.render_node(),
-                data: &names::ADDRESS_DATA,
-            })
+        let asked = Report {
+            collection: book,
+            body: query.render_node(),
+            data: &names::ADDRESS_DATA,
+        };
+        self.read("searching the address book", self.client.request(asked))
             .await
-            .map_err(failed("searching the address book"))
     }
 
     /// The appointments of the calendar at `calendar` that say which task
@@ -579,14 +612,13 @@ impl Dav {
             XmlNode::new(&names::FILTER)
                 .with_children(vec![component("VCALENDAR", component(EVENTS, linked))]),
         ]);
-        self.client
-            .request(Report {
-                collection: calendar,
-                body: query.render_node(),
-                data: &names::CALENDAR_DATA,
-            })
+        let asked = Report {
+            collection: calendar,
+            body: query.render_node(),
+            data: &names::CALENDAR_DATA,
+        };
+        self.read("reading the appointments", self.client.request(asked))
             .await
-            .map_err(failed("reading the appointments"))
     }
 
     /// Stores a new appointment under `<uid>.ics` in the calendar at
@@ -599,20 +631,18 @@ impl Dav {
     ) -> Result<Resource, DavError> {
         let calendar = collection(calendar);
         let href = format!("{calendar}{uid}.ics");
-        self.client
-            .request(PutResource::new(&href).create(data, CALENDAR))
-            .await
-            .map_err(refused("creating the appointment"))?;
+        let put = PutResource::new(&href).create(data, CALENDAR);
+        self.write("creating the appointment", self.client.request(put))
+            .await?;
         self.fetch_in(&calendar, &href, "reading the appointment")
             .await
     }
 
     /// Deletes an appointment if it still carries `etag`.
     pub async fn delete_event(&self, href: &str, etag: &str) -> Result<(), DavError> {
-        self.client
-            .request(Delete::new(href).with_etag(etag))
-            .await
-            .map_err(refused("deleting the appointment"))?;
+        let delete = Delete::new(href).with_etag(etag);
+        self.write("deleting the appointment", self.client.request(delete))
+            .await?;
         Ok(())
     }
 
@@ -622,10 +652,9 @@ impl Dav {
         let principal = self.principal().await?;
         let homes = match &principal {
             Some(principal) => {
-                self.client
-                    .request(FindCalendarHomeSet::new(principal.path()))
-                    .await
-                    .map_err(failed("finding the calendar home"))?
+                let asked = FindCalendarHomeSet::new(principal.path());
+                self.read("finding the calendar home", self.client.request(asked))
+                    .await?
                     .home_sets
             }
             None => Vec::new(),
@@ -637,11 +666,10 @@ impl Dav {
         };
         let mut lists = Vec::new();
         for home in homes {
+            let asked = FindCalendars::new(home.path(), component);
             let calendars = self
-                .client
-                .request(FindCalendars::new(home.path(), component))
-                .await
-                .map_err(failed("listing the calendars"))?;
+                .read("listing the calendars", self.client.request(asked))
+                .await?;
             for (calendar, read_only) in calendars {
                 // Name, colour and order come with the listing.
                 let property = |wanted: &PropertyName| {

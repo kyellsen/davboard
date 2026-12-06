@@ -2005,3 +2005,76 @@ async fn a_write_the_server_forbids_says_that_the_server_did_not_allow_it() {
     );
     assert_eq!(held_shared(&server, &hrefs[0]).await, before);
 }
+
+// ── A server that takes the connection and never answers ───────────────────
+
+/// A stand-in that accepts every connection and says nothing; how many it
+/// accepted so far.
+async fn silent_server() -> (String, Arc<Mutex<usize>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let accepted = Arc::new(Mutex::new(0));
+    let count = accepted.clone();
+    tokio::spawn(async move {
+        // Kept open: a closed connection would be an answer of a kind.
+        let mut held = Vec::new();
+        while let Ok((connection, _)) = listener.accept().await {
+            *count.lock().unwrap() += 1;
+            held.push(connection);
+        }
+    });
+    (url, accepted)
+}
+
+#[tokio::test]
+async fn a_server_that_never_answers_is_given_up_on_and_not_asked_again() {
+    let (url, accepted) = silent_server().await;
+    let patience = Duration::from_millis(300);
+    let dav = || {
+        Dav::new(
+            net::client().unwrap(),
+            &url.parse().unwrap(),
+            "demo",
+            "demo",
+            "/demo/tasks/",
+        )
+        .with_timeout(patience)
+    };
+    let gave_up = |error: DavError, what: &str| {
+        assert!(
+            matches!(&error, DavError::Server(message)
+                if message.starts_with(what) && message.ends_with("the server did not answer within 0.3 seconds")),
+            "{what}: {error:?}"
+        );
+    };
+    let started = std::time::Instant::now();
+
+    // A read, a write, and the way to the account's lists.
+    gave_up(dav().list().await.unwrap_err(), "reading the task list");
+    let written = dav()
+        .update(
+            "/demo/tasks/a.ics",
+            "\"etag\"",
+            &calendar("a", "SUMMARY:Säge warten"),
+        )
+        .await;
+    gave_up(written.unwrap_err(), "writing the task");
+    gave_up(dav().task_lists().await.unwrap_err(), "finding the account");
+
+    // Each was asked once and given up on in its own time.
+    assert_eq!(*accepted.lock().unwrap(), 3);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+
+    // For the board it is a server that cannot be reached.
+    let settings = std::env::temp_dir().join(format!("davboard-test-{}", uuid::Uuid::new_v4()));
+    let failed = Board::new(dav(), &settings).load().await.unwrap_err();
+    assert_eq!(failed.kind(), "server");
+    assert!(
+        failed.to_string().contains("did not answer within"),
+        "{failed}"
+    );
+}
