@@ -1,6 +1,6 @@
-//! What the board keeps itself: which tags are columns, in order, and which
-//! calendar appointments are made in — per task list, because switching the
-//! list switches the board.
+//! What the board keeps itself: which tags are columns, in order, where a
+//! task's stage is read from, and which calendar appointments are made in —
+//! per task list, because switching the list switches the board.
 
 use std::{collections::BTreeMap, fs, io, path::Path};
 
@@ -31,6 +31,18 @@ pub struct ListSettings {
     /// read from; none until the user picks one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calendar: Option<String>,
+    /// Where a task's stage is read from. A file without it, written before
+    /// there was a choice, reads as `title`, and `title` is not written.
+    #[serde(skip_serializing_if = "is_title")]
+    pub stage_rule: stage::Rule,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde hands `skip_serializing_if` a reference"
+)]
+fn is_title(rule: &stage::Rule) -> bool {
+    *rule == stage::Rule::Title
 }
 
 /// A list's path as the key it is kept under: without the trailing slash.
@@ -76,6 +88,22 @@ impl Settings {
     /// Gives `list` a calendar, or takes it away; its columns stay.
     pub fn set_calendar(&mut self, list: &str, calendar: Option<String>) {
         self.lists.entry(key(list).to_owned()).or_default().calendar = calendar;
+    }
+
+    /// Where `list` reads a task's stage from; `title` unless it was set.
+    #[must_use]
+    pub fn stage_rule_of(&self, list: &str) -> stage::Rule {
+        self.lists
+            .get(key(list))
+            .map_or_else(stage::Rule::default, |own| own.stage_rule)
+    }
+
+    /// Sets where `list` reads a task's stage from; its columns stay.
+    pub fn set_stage_rule(&mut self, list: &str, rule: stage::Rule) {
+        self.lists
+            .entry(key(list).to_owned())
+            .or_default()
+            .stage_rule = rule;
     }
 }
 
@@ -236,5 +264,32 @@ mod tests {
         for bad in [" ", "In Arbeit", "Phase2", "A"] {
             assert!(clean_columns(&names(&["ANGEBOT", bad])).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_list_without_a_stage_rule_reads_the_title_and_each_list_keeps_its_own() {
+        let mut settings: Settings =
+            serde_json::from_str(r#"{"lists": {"/kim/work": {"columns": ["ANGEBOT"]}}}"#).unwrap();
+        assert_eq!(settings.stage_rule_of("/kim/work/"), stage::Rule::Title);
+        assert_eq!(settings.stage_rule_of("/kim/home/"), stage::Rule::Title);
+
+        settings.set_stage_rule("/kim/work/", stage::Rule::Tags);
+        assert_eq!(settings.stage_rule_of("/kim/work"), stage::Rule::Tags);
+        assert_eq!(settings.stage_rule_of("/kim/home/"), stage::Rule::Title);
+        assert_eq!(settings.columns_of("/kim/work"), ["ANGEBOT".to_owned()]);
+        assert_eq!(
+            serde_json::to_string(&settings).unwrap(),
+            r#"{"lists":{"/kim/work":{"columns":["ANGEBOT"],"stage_rule":"tags"}}}"#
+        );
+
+        // Back to the default, the file is what it was before.
+        settings.set_stage_rule("/kim/work", stage::Rule::Title);
+        assert_eq!(
+            serde_json::to_string(&settings).unwrap(),
+            r#"{"lists":{"/kim/work":{"columns":["ANGEBOT"]}}}"#
+        );
+        assert!(
+            serde_json::from_str::<Settings>(r#"{"lists":{"/a":{"stage_rule":"both"}}}"#).is_err()
+        );
     }
 }

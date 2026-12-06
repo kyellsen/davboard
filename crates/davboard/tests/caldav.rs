@@ -45,6 +45,7 @@ use davboard::{
     net,
     session::{OpenError, Session},
     settings, setup,
+    stage::Rule,
     task::{Changes, ContactRef},
 };
 
@@ -974,6 +975,121 @@ async fn mirroring_a_keyword_leaves_the_title_as_it_was() {
         lines(&after, true).contains(&"CATEGORIES:ANGEBOT,Privat".to_owned()),
         "{after}"
     );
+}
+
+/// The SUMMARY line of an item, unfolded, exactly as the server holds it.
+fn summary_line(data: &str) -> String {
+    Item::parse(data)
+        .unwrap()
+        .logical_lines()
+        .into_iter()
+        .find(|line| line.starts_with("SUMMARY"))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn under_the_tags_rule_no_title_is_read_or_written_and_loading_writes_nothing() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    // A keyword against the tags, with two spaces and an escaped comma: any
+    // rewrite of the title would show.
+    let offer = server
+        .put(
+            "a",
+            "SUMMARY:ANGEBOT  Müller\\, Weide  \nCATEGORIES:ANFRAGE,Privat",
+        )
+        .await;
+    let invoice = server.put("b", "SUMMARY:RECHNUNG Schmidt").await;
+    let plain = server
+        .put("c", "SUMMARY:Thomsen Fichte\nCATEGORIES:Privat")
+        .await;
+    let named = server
+        .put("d", "SUMMARY:ANFRAGE Petersen\nCATEGORIES:ANFRAGE")
+        .await;
+    let all = [offer.as_str(), &invoice, &plain, &named];
+    let before = server.held(&all).await;
+    drop(server.board(&COLUMNS));
+    let mut board = proxy.board(&server);
+
+    // Switching writes no task, and neither does a load under the rule.
+    board.set_stage_rule(Rule::Tags).unwrap();
+    let view = board.load().await.unwrap();
+    board.load().await.unwrap();
+    assert_eq!(proxy.puts(), Vec::<String>::new());
+    assert_eq!(server.held(&all).await, before);
+    assert_eq!(view.stage_rule, Rule::Tags);
+
+    // The tags alone place a card, and no title has a keyword.
+    let title = "ANGEBOT  Müller, Weide  ";
+    let card_a = card(&view, title).clone();
+    assert_eq!(card_a.column.as_deref(), Some("ANFRAGE"));
+    assert_eq!(card_a.keyword, None);
+    assert_eq!(card(&view, "RECHNUNG Schmidt").column, None);
+    assert_eq!(
+        card(&view, "RECHNUNG Schmidt").task.tags,
+        Vec::<String>::new()
+    );
+    assert!(!view.suggestions.contains(&"RECHNUNG".to_owned()));
+
+    // A drag changes the tags, and the SUMMARY line stays byte for byte.
+    let view = board
+        .move_card(&card_a.href, &card_a.etag, Some("TERMIN"), None)
+        .await
+        .unwrap();
+    assert_eq!(proxy.puts(), std::slice::from_ref(&offer));
+    let moved = card(&view, title);
+    assert_eq!(moved.column.as_deref(), Some("TERMIN"));
+    assert_eq!(moved.task.tags, ["TERMIN", "Privat"]);
+    let after = server.held(&[&offer]).await.remove(0);
+    assert_eq!(summary_line(&after), summary_line(&before[0]));
+
+    // Out of every column, a title that starts in capitals keeps them.
+    let card_d = card(&view, "ANFRAGE Petersen").clone();
+    let view = board
+        .move_card(&card_d.href, &card_d.etag, None, None)
+        .await
+        .unwrap();
+    let freed = card(&view, "ANFRAGE Petersen");
+    assert_eq!(freed.column, None);
+    assert_eq!(freed.task.tags, Vec::<String>::new());
+
+    // Created in a column, a card gets the tag and no word.
+    let view = board
+        .create(NewCard {
+            title: "Lorenzen Linde".into(),
+            column: Some("ANFRAGE".into()),
+            ..NewCard::default()
+        })
+        .await
+        .unwrap();
+    let created = card(&view, "Lorenzen Linde");
+    assert_eq!(created.column.as_deref(), Some("ANFRAGE"));
+    assert_eq!(created.task.tags, ["ANFRAGE"]);
+
+    // A renamed column renames the tag and leaves every title.
+    let view = board.rename_column("ANFRAGE", "ANFRAGEN").await.unwrap();
+    assert_eq!(card(&view, "Lorenzen Linde").task.tags, ["ANFRAGEN"]);
+    assert!(
+        view.cards
+            .iter()
+            .any(|c| c.task.title == "ANFRAGE Petersen")
+    );
+    proxy.puts();
+
+    // What the moves wrote is what a fresh load reads, and it writes nothing.
+    let again = proxy.board(&server).load().await.unwrap();
+    assert_eq!(again.cards, view.cards);
+    assert_eq!(proxy.puts(), Vec::<String>::new());
+
+    // Back under the title rule nothing is written by the switch; the next
+    // load mirrors a keyword into the tags, as it always did.
+    board.set_stage_rule(Rule::Title).unwrap();
+    assert_eq!(proxy.puts(), Vec::<String>::new());
+    let view = board.load().await.unwrap();
+    assert_eq!(card(&view, title).column.as_deref(), Some("ANGEBOT"));
+    assert_eq!(card(&view, title).task.tags, ["ANGEBOT", "Privat"]);
+    let after = server.held(&[&offer]).await.remove(0);
+    assert_eq!(summary_line(&after), summary_line(&before[0]));
 }
 
 #[tokio::test]

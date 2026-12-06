@@ -23,7 +23,8 @@ use crate::{
     event::{self, Event, NewEvent},
     ical::Item,
     order::{self, Placement},
-    settings, stage,
+    settings,
+    stage::{self, Rule},
     task::{self, Changes, Task},
     vcard::Person,
 };
@@ -40,7 +41,8 @@ pub struct Card {
     pub task: Task,
     /// The column the stage rules put it in; `None` is the catch-all.
     pub column: Option<String>,
-    /// The stage keyword its title starts with, if any.
+    /// The stage keyword its title starts with, if any, as the list's stage
+    /// rule reads it: under `tags` there is none, and the title shows whole.
     pub keyword: Option<String>,
 }
 
@@ -50,6 +52,8 @@ pub struct View {
     /// The path of the task list.
     pub list: String,
     pub columns: Vec<String>,
+    /// Where this list reads a task's stage from.
+    pub stage_rule: Rule,
     /// Tags of open tasks that could be a column and are none yet, the most
     /// used first.
     pub suggestions: Vec<String>,
@@ -116,6 +120,19 @@ impl From<stage::MoveError> for BoardError {
 
 type Result<T> = std::result::Result<T, BoardError>;
 
+/// The columns of this list and the rule that puts a task in one, read from
+/// the settings file for every change.
+struct Layout {
+    columns: Vec<String>,
+    rule: Rule,
+}
+
+impl Layout {
+    fn resolve(&self, task: &Task) -> stage::Stage {
+        stage::resolve(self.rule, &task.title, &task.tags, &self.columns)
+    }
+}
+
 pub struct Board {
     dav: Dav,
     settings: PathBuf,
@@ -148,8 +165,9 @@ impl Board {
     }
 
     /// Reads the list from the server and brings the tags of open tasks in
-    /// line with their titles (stage rule 1); then the contacts the tasks
-    /// link to and the appointments made from them.
+    /// line with their titles (stage rule 1, under the `title` rule only);
+    /// then the contacts the tasks link to and the appointments made from
+    /// them.
     pub async fn load(&mut self) -> Result<View> {
         let resources = self.dav.list().await?;
         self.items = resources
@@ -157,31 +175,35 @@ impl Board {
             .filter(|resource| Item::parse(&resource.data).is_ok())
             .map(|resource| (resource.href.clone(), resource))
             .collect();
-        let columns = self.columns()?;
-        self.follow_titles(&columns).await?;
+        let layout = self.layout()?;
+        self.follow_titles(&layout).await?;
         self.calendar = self
             .settings()?
             .calendar_of(self.dav.list_href())
             .map(str::to_owned);
         self.read_people().await;
         self.read_events().await;
-        Ok(self.view(columns))
+        Ok(self.view(layout))
     }
 
     /// Creates a card at the end of its column.
     pub async fn create(&mut self, new: NewCard) -> Result<View> {
-        let columns = self.columns()?;
+        let layout = self.layout()?;
+        let (columns, rule) = (&layout.columns, layout.rule);
         let now = task::now();
         let uid = Uuid::new_v4().to_string();
         let mut item = Item::new(&uid, &now);
         let mut tags = new.tags;
         let mut title = new.title;
         // Created in a column, the card is put there like a dragged one —
-        // unless its title names a column itself, which wins (rule 1).
-        let names_column = stage::resolve(&title, &tags, &columns).column.is_some()
-            && stage::keyword(&title).is_some();
+        // unless its title names a column itself, which wins (rule 1). Under
+        // the `tags` rule a title names nothing.
+        let names_column = stage::resolve(rule, &title, &tags, columns)
+            .column
+            .is_some()
+            && rule.keyword(&title).is_some();
         if !names_column {
-            let placed = stage::move_to(&title, &tags, &columns, new.column.as_deref())?;
+            let placed = stage::move_to(rule, &title, &tags, columns, new.column.as_deref())?;
             tags = placed.tags;
             title = placed.title.unwrap_or(title);
         }
@@ -193,11 +215,10 @@ impl Board {
             ..Changes::default()
         };
         task::apply(&mut item, &changes, &now)?;
-        follow_title(&mut item, &columns, &now)?;
-        let task = Task::read(&item);
-        let column = stage::resolve(&task.title, &task.tags, &columns).column;
+        follow_title(&mut item, &layout, &now)?;
+        let column = layout.resolve(&Task::read(&item)).column;
         let last = self
-            .column_cards(&columns, column.as_deref(), "")
+            .column_cards(&layout, column.as_deref(), "")
             .last()
             .map(|c| c.task.sort);
         let sort = match last {
@@ -211,12 +232,13 @@ impl Board {
         task::apply(&mut item, &sorted, &now)?;
         let stored = self.dav.create(&uid, &item.to_string()).await?;
         self.items.insert(stored.href.clone(), stored);
-        Ok(self.view(columns))
+        Ok(self.view(layout))
     }
 
-    /// Changes a card's own fields; a new keyword in the title moves it.
+    /// Changes a card's own fields; a new keyword in the title moves it
+    /// (under the `title` rule).
     pub async fn edit(&mut self, href: &str, etag: &str, changes: &Changes) -> Result<View> {
-        let columns = self.columns()?;
+        let layout = self.layout()?;
         let mut item = self.checked(href, etag)?;
         let now = task::now();
         // A contact named by its path on this server is linked by its
@@ -226,14 +248,14 @@ impl Board {
             contact.href = self.absolute(contact.href.trim());
         }
         let changed = task::apply(&mut item, &changes, &now)?;
-        let followed = follow_title(&mut item, &columns, &now)?;
+        let followed = follow_title(&mut item, &layout, &now)?;
         if changed || followed {
             self.write(href, &item).await?;
         }
         if changes.contacts.is_some() {
             self.read_people().await;
         }
-        Ok(self.view(columns))
+        Ok(self.view(layout))
     }
 
     /// Moves a card into `column` (`None`: the catch-all), in front of the
@@ -245,10 +267,11 @@ impl Board {
         column: Option<&str>,
         before: Option<&str>,
     ) -> Result<View> {
-        let columns = self.columns()?;
+        let layout = self.layout()?;
         let column = match column {
             Some(name) => Some(
-                columns
+                layout
+                    .columns
                     .iter()
                     .find(|c| c.to_lowercase() == name.to_lowercase())
                     .ok_or(BoardError::Conflict)?
@@ -260,17 +283,20 @@ impl Board {
         let task = Task::read(&item);
         // A move within the column is a new place in its order and nothing
         // else: title and tags are written only when the column changes.
-        let stays = stage::resolve(&task.title, &task.tags, &columns)
-            .column
-            .as_deref()
-            == column;
+        let stays = layout.resolve(&task).column.as_deref() == column;
         let mut changes = Changes::default();
         if !stays {
-            let moved = stage::move_to(&task.title, &task.tags, &columns, column)?;
+            let moved = stage::move_to(
+                layout.rule,
+                &task.title,
+                &task.tags,
+                &layout.columns,
+                column,
+            )?;
             changes.title = moved.title;
             changes.tags = Some(moved.tags);
         }
-        let others = self.column_cards(&columns, column, href);
+        let others = self.column_cards(&layout, column, href);
         let index = match before {
             Some(before) => others
                 .iter()
@@ -300,14 +326,14 @@ impl Board {
         if task::apply(&mut item, &changes, &now)? {
             self.write(href, &item).await?;
         }
-        Ok(self.view(columns))
+        Ok(self.view(layout))
     }
 
     pub async fn delete(&mut self, href: &str, etag: &str) -> Result<View> {
         self.checked(href, etag)?;
         self.dav.delete(href, etag).await?;
         self.items.remove(href);
-        Ok(self.view(self.columns()?))
+        Ok(self.view(self.layout()?))
     }
 
     /// Replaces the columns: a new one, a new order, one fewer.
@@ -320,15 +346,27 @@ impl Board {
         let columns = settings::clean_columns(columns).map_err(BoardError::Invalid)?;
         self.load().await?;
         self.save(&columns)?;
-        self.follow_titles(&columns).await?;
-        Ok(self.view(columns))
+        let layout = self.layout()?;
+        self.follow_titles(&layout).await?;
+        Ok(self.view(layout))
+    }
+
+    /// Sets where this list reads a task's stage from. No task is written,
+    /// in either direction: under `tags` a title's keyword is just a word,
+    /// and back under `title` the next load mirrors keywords into tags as
+    /// it always does.
+    pub fn set_stage_rule(&mut self, rule: Rule) -> Result<View> {
+        let mut settings = self.settings()?;
+        settings.set_stage_rule(self.dav.list_href(), rule);
+        settings::save(&self.settings, &settings).map_err(|e| BoardError::Server(e.to_string()))?;
+        Ok(self.view(self.layout()?))
     }
 
     /// Renames a column and, on every task, its tag and its title keyword.
     /// Starts from the list as the server holds it, as `set_columns` does.
     pub async fn rename_column(&mut self, from: &str, to: &str) -> Result<View> {
         self.load().await?;
-        let mut columns = self.columns()?;
+        let Layout { mut columns, rule } = self.layout()?;
         let at = columns
             .iter()
             .position(|c| c == from)
@@ -336,11 +374,13 @@ impl Board {
         to.clone_into(&mut columns[at]);
         let columns = settings::clean_columns(&columns).map_err(BoardError::Invalid)?;
         let to = columns[at].clone();
-        let cards = self.cards(&columns);
-        self.save(&columns)?;
+        let layout = Layout { columns, rule };
+        let cards = self.cards(&layout);
+        self.save(&layout.columns)?;
         let now = task::now();
         for card in cards {
-            let Some(renamed) = stage::rename(&card.task.title, &card.task.tags, from, &to) else {
+            let Some(renamed) = stage::rename(rule, &card.task.title, &card.task.tags, from, &to)
+            else {
                 continue;
             };
             let mut item = self.checked(&card.href, &card.etag)?;
@@ -353,8 +393,8 @@ impl Board {
                 self.write(&card.href, &item).await?;
             }
         }
-        self.follow_titles(&columns).await?;
-        Ok(self.view(columns))
+        self.follow_titles(&layout).await?;
+        Ok(self.view(layout))
     }
 
     // ── Contacts: read from the account's address books ────────────────
@@ -511,7 +551,7 @@ impl Board {
         settings::save(&self.settings, &settings).map_err(|e| BoardError::Server(e.to_string()))?;
         self.calendar = chosen;
         self.read_events().await;
-        Ok(self.view(self.columns()?))
+        Ok(self.view(self.layout()?))
     }
 
     /// Reads the appointments of this list's tasks from the chosen calendar.
@@ -534,7 +574,7 @@ impl Board {
     /// Makes an appointment for the card at `href` in the chosen calendar.
     /// The task itself is not written: the appointment names it.
     pub async fn schedule(&mut self, href: &str, new: &NewEvent) -> Result<View> {
-        let columns = self.columns()?;
+        let layout = self.layout()?;
         let calendar = self.calendar.clone().ok_or_else(|| {
             BoardError::Invalid(
                 "No calendar is chosen for this list's appointments. Pick one first.".into(),
@@ -549,7 +589,7 @@ impl Board {
             .create_event(&calendar, &uid, &item.to_string())
             .await?;
         self.events.extend(Event::read(&stored));
-        Ok(self.view(columns))
+        Ok(self.view(layout))
     }
 
     /// Deletes an appointment the board shows, if it still carries `etag`.
@@ -561,7 +601,7 @@ impl Board {
             .ok_or(BoardError::Conflict)?;
         self.dav.delete_event(href, etag).await?;
         self.events.remove(at);
-        Ok(self.view(self.columns()?))
+        Ok(self.view(self.layout()?))
     }
 
     /// The settings file, with the columns of an older one handed to this
@@ -575,8 +615,13 @@ impl Board {
         Ok(settings)
     }
 
-    fn columns(&self) -> Result<Vec<String>> {
-        Ok(self.settings()?.columns_of(self.dav.list_href()).to_vec())
+    fn layout(&self) -> Result<Layout> {
+        let settings = self.settings()?;
+        let list = self.dav.list_href();
+        Ok(Layout {
+            columns: settings.columns_of(list).to_vec(),
+            rule: settings.stage_rule_of(list),
+        })
     }
 
     /// Keeps the columns of this list; other lists' columns stay as they are.
@@ -610,15 +655,19 @@ impl Board {
     }
 
     /// Stage rule 1 over every open task. A task that changed elsewhere in
-    /// the meantime is left for the next load.
-    async fn follow_titles(&mut self, columns: &[String]) -> Result<()> {
+    /// the meantime is left for the next load. Under the `tags` rule there
+    /// is no title to follow, and nothing is read for it.
+    async fn follow_titles(&mut self, layout: &Layout) -> Result<()> {
+        if layout.rule == Rule::Tags {
+            return Ok(());
+        }
         let now = task::now();
         let hrefs: Vec<String> = self.items.keys().cloned().collect();
         for href in hrefs {
             let Ok(mut item) = Item::parse(&self.items[&href].data) else {
                 continue;
             };
-            if Task::read(&item).completed || !follow_title(&mut item, columns, &now)? {
+            if Task::read(&item).completed || !follow_title(&mut item, layout, &now)? {
                 continue;
             }
             match self.write(&href, &item).await {
@@ -630,7 +679,7 @@ impl Board {
     }
 
     /// Every task as a card, in manual order.
-    fn cards(&self, columns: &[String]) -> Vec<Card> {
+    fn cards(&self, layout: &Layout) -> Vec<Card> {
         let mut cards: Vec<Card> = self
             .items
             .values()
@@ -639,8 +688,8 @@ impl Board {
                 Some(Card {
                     href: resource.href.clone(),
                     etag: resource.etag.clone(),
-                    column: stage::resolve(&task.title, &task.tags, columns).column,
-                    keyword: stage::keyword(&task.title).map(str::to_owned),
+                    column: layout.resolve(&task).column,
+                    keyword: layout.rule.keyword(&task.title).map(str::to_owned),
                     task,
                 })
             })
@@ -654,15 +703,16 @@ impl Board {
     }
 
     /// The cards of one column in order, without the card at `except`.
-    fn column_cards(&self, columns: &[String], column: Option<&str>, except: &str) -> Vec<Card> {
-        self.cards(columns)
+    fn column_cards(&self, layout: &Layout, column: Option<&str>, except: &str) -> Vec<Card> {
+        self.cards(layout)
             .into_iter()
             .filter(|card| card.column.as_deref() == column && card.href != except)
             .collect()
     }
 
-    fn view(&self, columns: Vec<String>) -> View {
-        let cards = self.cards(&columns);
+    fn view(&self, layout: Layout) -> View {
+        let cards = self.cards(&layout);
+        let Layout { columns, rule } = layout;
         let mut counts: Vec<(String, usize)> = Vec::new();
         for tag in cards
             .iter()
@@ -696,6 +746,7 @@ impl Board {
         View {
             list: self.dav.list_href().to_owned(),
             columns,
+            stage_rule: rule,
             suggestions: counts.into_iter().map(|(name, _)| name).collect(),
             cards,
             people: self.people.clone(),
@@ -707,10 +758,9 @@ impl Board {
 }
 
 /// Stage rule 1 on one item: the tags follow the title's keyword. True when
-/// the item changed.
-fn follow_title(item: &mut Item, columns: &[String], now: &str) -> Result<bool> {
-    let task = Task::read(item);
-    let Some(tags) = stage::resolve(&task.title, &task.tags, columns).tags else {
+/// the item changed; never under the `tags` rule.
+fn follow_title(item: &mut Item, layout: &Layout, now: &str) -> Result<bool> {
+    let Some(tags) = layout.resolve(&Task::read(item)).tags else {
         return Ok(false);
     };
     let changes = Changes {

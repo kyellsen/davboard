@@ -25,6 +25,51 @@
 //! A column is therefore always one word of letters, and its keyword is that
 //! word in capitals. Tags and columns compare without regard to case; what is
 //! written is the column's own spelling.
+//!
+//! All of the above is the `title` rule, the default. A list can be set to
+//! the `tags` rule instead (`Rule`), for people who do not want their titles
+//! rewritten: the stage is then read from the tags alone — of the columns
+//! the task is tagged with, the first in column order, else the catch-all —
+//! a drag writes only the tags, and nothing is mirrored on load. A title is
+//! never read for a stage and never rewritten, so `ANGEBOT Müller Weide` is a
+//! title like any other. Columns stay one word of letters under both rules,
+//! so that a list can be switched back without renaming them. Switching the
+//! rule rewrites no task.
+
+use serde::{Deserialize, Serialize};
+
+/// Where a list reads a task's stage from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Rule {
+    /// The title's first word in capitals, then the tags; a drag rewrites
+    /// both. Works in every client, also one that shows no tags.
+    #[default]
+    Title,
+    /// The tags alone; a drag changes only the tags and never the title.
+    Tags,
+}
+
+impl Rule {
+    /// The rule's name, as the settings file and the command line spell it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Rule::Title => "title",
+            Rule::Tags => "tags",
+        }
+    }
+
+    /// The stage keyword of a title as this rule reads it: under `tags`
+    /// there is none, whatever the title starts with.
+    #[must_use]
+    pub fn keyword(self, title: &str) -> Option<&str> {
+        match self {
+            Rule::Title => keyword(title),
+            Rule::Tags => None,
+        }
+    }
+}
 
 /// The stage keyword of a title: its first word, when that word is at least
 /// two letters and all of them upper case.
@@ -66,9 +111,16 @@ pub struct Stage {
     pub tags: Option<Vec<String>>,
 }
 
-/// Applies the three rules to a task's title and tags.
+/// Applies the stage rules to a task's title and tags.
 #[must_use]
-pub fn resolve(title: &str, tags: &[String], columns: &[String]) -> Stage {
+pub fn resolve(rule: Rule, title: &str, tags: &[String], columns: &[String]) -> Stage {
+    if rule == Rule::Tags {
+        let column = columns
+            .iter()
+            .find(|column| tags.iter().any(|tag| same(tag, column)))
+            .cloned();
+        return Stage { column, tags: None };
+    }
     let Some(word) = keyword(title) else {
         let column = tags.iter().find_map(|tag| column_of(columns, tag)).cloned();
         return Stage { column, tags: None };
@@ -137,14 +189,19 @@ pub enum MoveError {
 ///
 /// A first word in capitals that names no column is not taken for a stage
 /// here: it stays, and the column's keyword goes in front of it. Replacing it
-/// would delete a word the user wrote (`PV Anlage prüfen`).
+/// would delete a word the user wrote (`PV Anlage prüfen`). Under the `tags`
+/// rule the title is left as it is.
 pub fn move_to(
+    rule: Rule,
     title: &str,
     tags: &[String],
     columns: &[String],
     target: Option<&str>,
 ) -> Result<Move, MoveError> {
     let tags = with_stage(tags, columns, target);
+    if rule == Rule::Tags {
+        return Ok(Move { tags, title: None });
+    }
     let stage_word = keyword(title).filter(|word| column_of(columns, word).is_some());
     let title = match (target.map(column_keyword), stage_word) {
         (Some(wanted), Some(word)) if wanted == word => None,
@@ -163,10 +220,11 @@ pub fn move_to(
 }
 
 /// Renames a column on one task: the tag, and the title's keyword where it
-/// named the old column. `None` when the task carries neither.
+/// named the old column (only under the `title` rule). `None` when the task
+/// carries neither.
 #[must_use]
-pub fn rename(title: &str, tags: &[String], from: &str, to: &str) -> Option<Move> {
-    let word = keyword(title).filter(|word| same(word, from));
+pub fn rename(rule: Rule, title: &str, tags: &[String], from: &str, to: &str) -> Option<Move> {
+    let word = rule.keyword(title).filter(|word| same(word, from));
     let tagged = tags.iter().any(|tag| same(tag, from));
     if word.is_none() && !tagged {
         return None;
@@ -191,6 +249,25 @@ pub fn rename(title: &str, tags: &[String], from: &str, to: &str) -> Option<Move
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The tests written before there was a choice of rule are the `title`
+    // rule's, unchanged: these shadow the three functions with it.
+    fn resolve(title: &str, tags: &[String], columns: &[String]) -> Stage {
+        super::resolve(Rule::Title, title, tags, columns)
+    }
+
+    fn move_to(
+        title: &str,
+        tags: &[String],
+        columns: &[String],
+        target: Option<&str>,
+    ) -> Result<Move, MoveError> {
+        super::move_to(Rule::Title, title, tags, columns, target)
+    }
+
+    fn rename(title: &str, tags: &[String], from: &str, to: &str) -> Option<Move> {
+        super::rename(Rule::Title, title, tags, from, to)
+    }
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
@@ -419,6 +496,94 @@ mod tests {
         assert_eq!(renamed.title, None);
         assert_eq!(
             rename("TERMIN Müller", &strings(&["Termin"]), "ANGEBOT", "OFFERTE"),
+            None
+        );
+    }
+
+    // ── The `tags` rule ─────────────────────────────────────────────────
+
+    #[test]
+    fn the_rule_reads_title_when_the_settings_name_none_and_spells_itself_in_lowercase() {
+        assert_eq!(Rule::default(), Rule::Title);
+        assert_eq!(serde_json::to_string(&Rule::Tags).unwrap(), r#""tags""#);
+        assert_eq!(
+            serde_json::from_str::<Rule>(r#""title""#).unwrap(),
+            Rule::Title
+        );
+        assert_eq!(Rule::Tags.name(), "tags");
+        assert_eq!(Rule::Title.keyword("ANGEBOT Müller"), Some("ANGEBOT"));
+        assert_eq!(Rule::Tags.keyword("ANGEBOT Müller"), None);
+    }
+
+    #[test]
+    fn under_tags_the_title_is_never_read_for_a_stage() {
+        // A keyword that names a column, with no tag: the catch-all.
+        let stage = super::resolve(Rule::Tags, "ANGEBOT Müller", &[], &columns());
+        assert_eq!(
+            stage,
+            Stage {
+                column: None,
+                tags: None
+            }
+        );
+        // A keyword against the tag: the tag decides, and nothing is mirrored.
+        let tags = strings(&["Privat", "ANFRAGE"]);
+        let stage = super::resolve(Rule::Tags, "ANGEBOT Müller", &tags, &columns());
+        assert_eq!(stage.column.as_deref(), Some("ANFRAGE"));
+        assert_eq!(stage.tags, None);
+    }
+
+    #[test]
+    fn under_tags_the_first_column_in_column_order_decides_without_regard_to_case() {
+        let tags = strings(&["termin", "Privat", "angebot"]);
+        let stage = super::resolve(Rule::Tags, "Müller", &tags, &columns());
+        assert_eq!(stage.column.as_deref(), Some("ANGEBOT"));
+        assert_eq!(stage.tags, None);
+        let stage = super::resolve(Rule::Tags, "Müller", &strings(&["Privat"]), &columns());
+        assert_eq!(stage.column, None);
+    }
+
+    #[test]
+    fn under_tags_a_move_changes_the_tags_and_never_the_title() {
+        let lands = |moved: &Move, target: Option<&str>| {
+            let stage = super::resolve(Rule::Tags, "any", &moved.tags, &columns());
+            assert_eq!(stage.column.as_deref(), target);
+        };
+        let tags = strings(&["ANFRAGE", "Privat"]);
+        for title in ["ANFRAGE Müller", "Müller Weide", "PV Anlage", "ANFRAGE"] {
+            let moved = super::move_to(Rule::Tags, title, &tags, &columns(), Some("Termin"));
+            let moved = moved.unwrap();
+            assert_eq!(moved.title, None, "{title:?}");
+            assert_eq!(moved.tags, strings(&["Termin", "Privat"]));
+            lands(&moved, Some("Termin"));
+
+            // Out of every column, even a title that is only a capital word.
+            let moved = super::move_to(Rule::Tags, title, &tags, &columns(), None).unwrap();
+            assert_eq!(moved.title, None, "{title:?}");
+            assert_eq!(moved.tags, strings(&["Privat"]));
+            lands(&moved, None);
+        }
+    }
+
+    #[test]
+    fn under_tags_a_rename_moves_the_tag_and_leaves_the_title() {
+        let renamed = super::rename(
+            Rule::Tags,
+            "ANGEBOT Müller",
+            &strings(&["ANGEBOT", "Privat"]),
+            "ANGEBOT",
+            "OFFERTE",
+        );
+        assert_eq!(
+            renamed,
+            Some(Move {
+                tags: strings(&["OFFERTE", "Privat"]),
+                title: None
+            })
+        );
+        // A keyword alone, without the tag, is no reason to write.
+        assert_eq!(
+            super::rename(Rule::Tags, "ANGEBOT Müller", &[], "ANGEBOT", "OFFERTE"),
             None
         );
     }

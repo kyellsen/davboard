@@ -137,10 +137,11 @@ The rules are in `stage.rs` and, for the user, in the README. The reasons:
 - **The title can name the stage, and wins**, because not every client shows
   or edits tags — and the title is the one field all of them do. A task can be
   moved from any device by retyping its first word.
-- **The board follows the title on load**: where the tags of an open task do
-  not name its title's keyword yet, it puts that tag in and takes every other
-  column's tag out, so a client that filters by tag sees the task move. These
-  are the only writes a load makes. A completed task is not touched.
+- **The board follows the title on load** (under the `title` rule): where the
+  tags of an open task do not name its title's keyword yet, it puts that tag
+  in and takes every other column's tag out, so a client that filters by tag
+  sees the task move. These are the only writes a load makes. A completed
+  task is not touched.
 - **A column's tag leaves a task only when the task changes its stage**
   (decided 2026-12-06): by a drag, or by a retyped first word, which a load
   sees as a keyword the tags do not name yet. Tags that name the title's
@@ -166,6 +167,24 @@ The rules are in `stage.rs` and, for the user, in the README. The reasons:
 - **A first word in capitals that names no column is kept**, with the keyword
   put in front of it. Replacing it would delete what may be no stage at all
   (`PV Anlage prüfen`), and the prime directive forbids that guess.
+- **A list can read its stages from the tags alone** (decided 2026-12-06):
+  a setting per list, the stage rule, `title` or `tags`, kept beside its
+  columns in `davboard.json`. Everything above is `title`, and stays the
+  default, because it is what lets the board rest on plain CalDAV where a
+  client shows no tags. Under `tags` a title is never read for a stage and
+  never written: of the columns a task is tagged with, the first in column
+  order decides (column order, because some clients reorder `CATEGORIES`);
+  a drag and a card created in a column write only the tags; a load writes
+  nothing. The price is stated where the switch is: the column then shows
+  only in clients that show tags.
+  **Why:** a drag that rewrites a title is a change to a field the user
+  typed, and some users do not want that for any benefit; a setting per
+  list lets one list follow the phone and another keep its titles.
+  Switching rewrites no task in either direction — a keyword left in a
+  title is a word like any other under `tags`, and back under `title` the
+  next load mirrors keywords into tags as it always does. Columns stay one
+  word of letters under both rules, so a switch back never meets a column
+  the first rule cannot read.
 
 ## 6. Manual order is `X-APPLE-SORT-ORDER`
 
