@@ -8,7 +8,7 @@ writes every change straight back to the server. It keeps no database of its
 own; what it stores is who is signed in, and which tags are columns of which
 list, in which order.
 
-![The board on the demo's task list: a sidebar with two lists, and the columns No column, ANFRAGE, ANGEBOT and TERMIN with their cards](docs/images/board.png)
+![The board on the demo's task list: a sidebar with three lists, one of them read-only, and the columns No column, ANFRAGE, ANGEBOT and TERMIN with their cards — due dates, tags, the linked contact with call, mail and map, and an appointment](docs/images/board.png)
 
 **Author:** Kyell Jensen
 

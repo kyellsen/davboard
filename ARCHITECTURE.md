@@ -27,7 +27,7 @@ browser profile, as the browser's own history does; no credential is near it.
 
 **What makes the board fast is fewer requests, not a second copy.** The
 overview of the lists is one listing per calendar home, however many
-calendars it holds (`FindTaskLists` in `dav.rs`); a switch of the list asks
+calendars it holds (`FindCalendars` in `dav.rs`); a switch of the list asks
 the server about that one list (`Dav::task_list`); and every CalDAV client of
 a run is built on the same connections (`Session::http`). **Why:** a cache of
 tasks beyond the page's picture would be the second copy this section rules
