@@ -5,7 +5,10 @@
 //! missing. Everything in this module may block on the keyring; async callers
 //! run it on a blocking thread.
 
-use std::{path::PathBuf, sync::Mutex};
+use std::{
+    path::PathBuf,
+    sync::{Mutex, OnceLock},
+};
 
 use http::Uri;
 
@@ -14,6 +17,7 @@ use crate::{
     board::Board,
     config::Config,
     dav::Dav,
+    net,
     secrets::{SecretError, Secrets},
 };
 
@@ -66,6 +70,10 @@ pub struct Session {
     /// The list an account from the environment was switched to, for this
     /// run: the environment names one list, and the demo has more.
     switched: Mutex<Option<(String, String)>>,
+    /// The connections to the server, made on first use and kept for the
+    /// run: every client this session hands out is built on a clone, so a
+    /// switch of the list does not shake hands with the server again.
+    http: OnceLock<net::Client>,
 }
 
 impl Session {
@@ -76,7 +84,17 @@ impl Session {
             config,
             secrets,
             switched: Mutex::new(None),
+            http: OnceLock::new(),
         }
+    }
+
+    /// The HTTP client every CalDAV client of this session shares.
+    pub fn http(&self) -> Result<net::Client, OpenError> {
+        if let Some(http) = self.http.get() {
+            return Ok(http.clone());
+        }
+        let http = net::client().map_err(OpenError::Other)?;
+        Ok(self.http.get_or_init(|| http).clone())
     }
 
     /// The account on this device, if anyone is signed in.
@@ -145,7 +163,7 @@ impl Session {
     /// A client for the signed-in account, on its list if one is chosen.
     pub fn dav(&self) -> Result<(Account, Dav), OpenError> {
         let (account, password) = self.credentials()?;
-        let dav = connect(&account, &password)?;
+        let dav = connect(self.http()?, &account, &password)?;
         Ok((account, dav))
     }
 
@@ -220,15 +238,14 @@ impl Session {
 }
 
 /// A client for `account`, bound to its list where it has one.
-pub fn connect(account: &Account, password: &str) -> Result<Dav, OpenError> {
+pub fn connect(http: net::Client, account: &Account, password: &str) -> Result<Dav, OpenError> {
     let url: Uri = account
         .server
         .parse()
         .ok()
         .filter(|uri: &Uri| uri.scheme().is_some() && uri.host().is_some())
         .ok_or_else(|| OpenError::Other(format!("“{}” is not a server address", account.server)))?;
-    Dav::new(&url, &account.user, password, &account.list)
-        .map_err(|e| OpenError::Other(e.to_string()))
+    Ok(Dav::new(http, &url, &account.user, password, &account.list))
 }
 
 /// Runs keyring work off the async threads.

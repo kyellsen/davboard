@@ -45,7 +45,7 @@ pub async fn password(
         user: user.to_owned(),
         ..Account::default()
     };
-    connect(&account, password)?
+    connect(session.http()?, &account, password)?
         .task_lists()
         .await
         .map_err(|e| OpenError::Other(e.to_string()))?;
@@ -64,13 +64,16 @@ pub async fn lists(session: &Arc<Session>) -> Result<(Account, Vec<List>), OpenE
     Ok((account, lists))
 }
 
-/// Makes `href` the list the board shows; it must be one of the account's.
+/// Makes `href` the list the board shows; it must be a task list the
+/// account can read. The server is asked about this one list: looking for
+/// it among all of them made every switch wait for the whole overview.
 pub async fn choose(session: &Arc<Session>, href: &str) -> Result<Account, OpenError> {
-    let (_, lists) = lists(session).await?;
-    let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
-    let chosen = lists
-        .into_iter()
-        .find(|list| same(&list.href, href))
+    let held = session.clone();
+    let (_, dav) = blocking(move || held.dav()).await?;
+    let chosen = dav
+        .task_list(href)
+        .await
+        .map_err(|e| OpenError::Other(e.to_string()))?
         .ok_or_else(|| {
             OpenError::Other(format!("“{href}” is none of the account's task lists."))
         })?;

@@ -520,6 +520,7 @@ dependencies = [
  "libdav",
  "mime_guess",
  "open",
+ "roxmltree",
  "rust-embed",
  "serde",
  "serde_json",

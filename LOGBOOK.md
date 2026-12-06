@@ -69,3 +69,23 @@ of a column change:
 ```bash
 cargo test -p davboard --test caldav tag_in_use
 ```
+
+## 2026-12-06 — A switch of the list waited for the whole overview
+
+Kyell asked whether the board needed a cache: switching lists was slow.
+Timed with the command line against his Nextcloud, at home: `davboard lists`
+took 2.7 s, `davboard cards` 0.3 s. The list itself was never the wait. The
+overview asked every calendar in turn what it can hold — a request per
+calendar, about eighteen for fourteen task lists — and every switch ran the
+whole overview again to check that the chosen list is one of the account's,
+on a connection made for that one call.
+
+Now the listing asks for what a calendar holds in the same request, a switch
+asks about the chosen list alone, and one run keeps its connections. `lists`
+takes 0.45 s and answers byte for byte what it answered before. No cache was
+added (ARCHITECTURE.md §1). The proof counts requests and connections at a
+proxy:
+
+```bash
+cargo test -p davboard --test caldav -- overview choosing one_run
+```

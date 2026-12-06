@@ -15,6 +15,8 @@
 mod support;
 
 use std::{
+    collections::HashSet,
+    net::SocketAddr,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
@@ -23,17 +25,21 @@ use std::{
 use axum::{
     Router,
     body::{Body, to_bytes},
-    extract::{Request, State},
+    extract::{ConnectInfo, Request, State},
     response::Response,
 };
 use http_body_util::BodyExt;
+use libdav::caldav::{CalendarComponent, CreateCalendar};
 use support::Radicale;
 
 use davboard::{
     board::{Board, BoardError, Card, NewCard, View},
+    config::{Config, Fixed},
     dav::{Dav, DavError},
     ical::Item,
-    net, settings,
+    net,
+    session::{OpenError, Session},
+    settings, setup,
     task::Changes,
 };
 
@@ -59,7 +65,8 @@ impl Server {
     }
 
     fn dav(&self) -> Dav {
-        Dav::new(&self.url.parse().unwrap(), "demo", "demo", &self.list).unwrap()
+        let http = net::client().unwrap();
+        Dav::new(http, &self.url.parse().unwrap(), "demo", "demo", &self.list)
     }
 
     /// A board over this server with the given columns.
@@ -79,6 +86,22 @@ impl Server {
             .await
             .unwrap()
             .href
+    }
+
+    /// Makes a calendar beside the task list, for these kinds of entries.
+    async fn calendar(&self, name: &str, components: &[CalendarComponent]) -> String {
+        let href = format!("/demo/{}/", name.to_lowercase());
+        let made = CreateCalendar::new(&href)
+            .with_display_name(name)
+            .with_components(components);
+        let url = self.url.parse().unwrap();
+        let http =
+            tower_http::auth::AddAuthorization::basic(net::client().unwrap(), "demo", "demo");
+        libdav::dav::WebDavClient::new(url, http)
+            .request(made)
+            .await
+            .unwrap();
+        href
     }
 
     /// What the server holds at each of `hrefs`, byte for byte.
@@ -106,6 +129,10 @@ fn calendar(uid: &str, body: &str) -> String {
 struct Seen {
     /// The path of every PUT that passed, in order.
     puts: Vec<String>,
+    /// Every request that passed, as `METHOD path`, in order.
+    requests: Vec<String>,
+    /// Where the requests came from: one address per connection.
+    peers: HashSet<SocketAddr>,
     /// Before the first PUT to this path passes, another client stores this
     /// calendar object there.
     meddle: Option<(String, String)>,
@@ -132,7 +159,10 @@ impl Proxy {
             http: net::client().unwrap(),
             seen: Arc::default(),
         };
-        let router = Router::new().fallback(forward).with_state(proxy.clone());
+        let router = Router::new()
+            .fallback(forward)
+            .with_state(proxy.clone())
+            .into_make_service_with_connect_info::<SocketAddr>();
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         proxy
     }
@@ -140,7 +170,8 @@ impl Proxy {
     /// A board that reaches `server` through this proxy, with the columns
     /// `server.board` was last given.
     fn board(&self, server: &Server) -> Board {
-        let dav = Dav::new(&self.url.parse().unwrap(), "demo", "demo", &server.list).unwrap();
+        let url = self.url.parse().unwrap();
+        let dav = Dav::new(net::client().unwrap(), &url, "demo", "demo", &server.list);
         Board::new(dav, &server.settings)
     }
 
@@ -149,6 +180,34 @@ impl Proxy {
         let mut puts = std::mem::take(&mut self.seen.lock().unwrap().puts);
         puts.sort();
         puts
+    }
+
+    /// The requests since the last call, as `METHOD path`.
+    fn requests(&self) -> Vec<String> {
+        std::mem::take(&mut self.seen.lock().unwrap().requests)
+    }
+
+    /// How many connections the requests came over, so far.
+    fn connections(&self) -> usize {
+        self.seen.lock().unwrap().peers.len()
+    }
+
+    /// A session of the account `demo` on `server`'s list, reaching it
+    /// through this proxy.
+    fn session(&self, server: &Server) -> Arc<Session> {
+        Arc::new(Session::new(Config {
+            config_dir: server.settings.clone(),
+            settings_dir: Some(server.settings.clone()),
+            port: 0,
+            open_browser: false,
+            keyring: false,
+            fixed: Some(Fixed {
+                url: self.url.clone(),
+                user: "demo".into(),
+                password: "demo".into(),
+                list: server.list.clone(),
+            }),
+        }))
     }
 
     fn meddle(&self, href: &str, data: String) {
@@ -170,9 +229,18 @@ impl Proxy {
     }
 }
 
-async fn forward(State(proxy): State<Proxy>, request: Request) -> Response {
+async fn forward(
+    State(proxy): State<Proxy>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    request: Request,
+) -> Response {
     let (parts, body) = request.into_parts();
     let path = parts.uri.path().to_owned();
+    {
+        let mut seen = proxy.seen.lock().unwrap();
+        seen.requests.push(format!("{} {path}", parts.method));
+        seen.peers.insert(peer);
+    }
     let target = format!(
         "{}{}",
         proxy.target,
@@ -922,4 +990,95 @@ async fn a_task_changed_elsewhere_while_mirroring_is_left_for_the_next_load() {
         server.held(&[&raced]).await[0].contains("CATEGORIES:ANGEBOT"),
         "the skipped task was not mirrored on the next load"
     );
+}
+
+#[tokio::test]
+async fn the_overview_of_the_lists_costs_the_same_however_many_calendars_there_are() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    let session = proxy.session(&server);
+    let (_, lists) = setup::lists(&session).await.unwrap();
+    assert_eq!(lists.len(), 1, "{lists:?}");
+    let asked = proxy.requests().len();
+
+    server
+        .calendar("Termine", &[CalendarComponent::VEvent])
+        .await;
+    let shopping = server
+        .calendar("Einkauf", &[CalendarComponent::VTodo])
+        .await;
+    let both = [CalendarComponent::VEvent, CalendarComponent::VTodo];
+    let house = server.calendar("Haus", &both).await;
+
+    // Only what can hold tasks is a list, by name where the server gives no order.
+    let (_, lists) = setup::lists(&session).await.unwrap();
+    let found: Vec<(&str, &str)> = lists
+        .iter()
+        .map(|list| (list.href.as_str(), list.name.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (shopping.as_str(), "Einkauf"),
+            (house.as_str(), "Haus"),
+            (server.list.as_str(), "Tasks")
+        ]
+    );
+    assert_eq!(proxy.requests().len(), asked);
+}
+
+#[tokio::test]
+async fn choosing_a_list_asks_the_server_about_that_list_alone() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    let events = server
+        .calendar("Termine", &[CalendarComponent::VEvent])
+        .await;
+    let shopping = server
+        .calendar("Einkauf", &[CalendarComponent::VTodo])
+        .await;
+    let session = proxy.session(&server);
+
+    let account = setup::choose(&session, &shopping).await.unwrap();
+    assert_eq!(
+        (account.list.as_str(), account.list_name.as_str()),
+        (shopping.as_str(), "Einkauf")
+    );
+    assert_eq!(proxy.requests(), [format!("PROPFIND {shopping}")]);
+    // Without its closing slash it is the same list.
+    let account = setup::choose(&session, shopping.trim_end_matches('/'))
+        .await
+        .unwrap();
+    assert_eq!(account.list, shopping);
+
+    // A calendar for events and a path that leads nowhere are no task lists.
+    for href in [events.as_str(), "/demo/nichts/"] {
+        let refused = setup::choose(&session, href).await;
+        assert!(
+            matches!(&refused, Err(OpenError::Other(message)) if message.contains("none of the account's task lists")),
+            "{href}: {refused:?}"
+        );
+    }
+    assert_eq!(session.account().unwrap().unwrap().list, shopping);
+}
+
+#[tokio::test]
+async fn one_run_talks_to_the_server_over_one_connection() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    let shopping = server
+        .calendar("Einkauf", &[CalendarComponent::VTodo])
+        .await;
+    server.put("a", "SUMMARY:Säge warten").await;
+    let session = proxy.session(&server);
+
+    // What a start and two switches of the list do.
+    setup::lists(&session).await.unwrap();
+    session.board().unwrap().load().await.unwrap();
+    setup::choose(&session, &shopping).await.unwrap();
+    session.board().unwrap().load().await.unwrap();
+    setup::choose(&session, &server.list).await.unwrap();
+    let view = session.board().unwrap().load().await.unwrap();
+    assert_eq!(titles(&view, None), ["Säge warten"]);
+    assert_eq!(proxy.connections(), 1);
 }

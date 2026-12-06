@@ -24,6 +24,15 @@ takes no input until the server has answered, nothing is ever written from
 it, and all of them are thrown away on sign-out. It holds task titles in the
 browser profile, as the browser's own history does; no credential is near it.
 
+**What makes the board fast is fewer requests, not a second copy.** The
+overview of the lists is one listing per calendar home, however many
+calendars it holds (`FindTaskLists` in `dav.rs`); a switch of the list asks
+the server about that one list (`Dav::task_list`); and every CalDAV client of
+a run is built on the same connections (`Session::http`). **Why:** a cache of
+tasks beyond the page's picture would be the second copy this section rules
+out, and the wait it was meant to hide was requests nobody needed
+(LOGBOOK.md, 2026-12-06).
+
 **A change shows before the server has answered** (`run` in
 `web/src/lib/Board.svelte`): the page lays what is on its way over the
 server's last answer — the new card, the new title, the card in its new
