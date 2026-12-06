@@ -283,8 +283,7 @@ pub enum DavError {
 
 fn failed<E: Display>(what: &str) -> impl FnOnce(WebDavError<E>) -> DavError + '_ {
     move |error| match error {
-        WebDavError::PreconditionFailed(_)
-        | WebDavError::BadStatusCode(StatusCode::PRECONDITION_FAILED | StatusCode::NOT_FOUND) => {
+        WebDavError::BadStatusCode(StatusCode::PRECONDITION_FAILED | StatusCode::NOT_FOUND) => {
             DavError::Conflict
         }
         WebDavError::BadStatusCode(StatusCode::UNAUTHORIZED) => DavError::Server(format!(
@@ -296,8 +295,18 @@ fn failed<E: Display>(what: &str) -> impl FnOnce(WebDavError<E>) -> DavError + '
 
 /// `failed` for a write: a status the server refuses it with is told apart
 /// from a server that cannot be reached.
+///
+/// libdav reports a PUT the server refused for a CalDAV precondition —
+/// `supported-calendar-component`, a calendar that does not take this kind
+/// of entry — as `PreconditionFailed`. That is no lost race, whatever the
+/// name says: nothing changed elsewhere, and reloading would not help. It
+/// is a refusal, and is said as one.
 fn refused<E: Display>(what: &str) -> impl FnOnce(WebDavError<E>) -> DavError + '_ {
     move |error| match error {
+        WebDavError::PreconditionFailed(_) => DavError::Refused(
+            StatusCode::FORBIDDEN,
+            format!("{what}: the server does not take this kind of entry in this calendar"),
+        ),
         WebDavError::BadStatusCode(status)
             if !matches!(
                 status,
@@ -796,6 +805,30 @@ mod tests {
                 "{granted}"
             );
         }
+    }
+
+    #[test]
+    fn a_put_refused_for_a_calendar_precondition_is_a_refusal_and_no_conflict() {
+        let error = WebDavError::<std::io::Error>::PreconditionFailed(
+            names::SUPPORTED_CALENDAR_COMPONENT.into(),
+        );
+        let said = refused("creating the appointment")(error);
+        assert!(
+            matches!(&said, DavError::Refused(StatusCode::FORBIDDEN, message)
+                if message == "creating the appointment: the server does not take this kind of entry in this calendar"),
+            "{said:?}"
+        );
+        // What the page and the command say: the server did not allow it.
+        assert!(matches!(
+            crate::board::BoardError::from(said),
+            crate::board::BoardError::Denied
+        ));
+        // A lost race is still one.
+        let race = WebDavError::<std::io::Error>::BadStatusCode(StatusCode::PRECONDITION_FAILED);
+        assert!(matches!(
+            refused("writing the task")(race),
+            DavError::Conflict
+        ));
     }
 
     #[test]

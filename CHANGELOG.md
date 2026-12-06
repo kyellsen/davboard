@@ -82,6 +82,9 @@ was set, and 0.3.0 is still being added to. What is open is in
   `davboard calendars` or the page's choice. A calendar chosen earlier that
   has become read-only refuses the appointment before anything is written
   (`read_only`).
+- A server that refuses an entry because the calendar does not take that
+  kind of entry says "The server did not allow the change." (`denied`); it
+  used to say that the task had changed elsewhere.
 
 ## 0.2.0 — 2026-12-05
 
