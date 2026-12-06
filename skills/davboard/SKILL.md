@@ -150,10 +150,13 @@ An appointment is an event in the user's calendar. Times are UTC (`…Z`):
 convert from the user's local time before you pass them, and say the local
 time when you report. Without `--end` it lasts an hour, or the one day. If
 no calendar is chosen (`calendar` is null, exit 7), show `davboard
-calendars` and ask which one — it is chosen once per list. The board never
-changes an appointment; to move one, `unschedule` it and `schedule` it anew,
-or leave that to the calendar. **`unschedule` deletes the event for every
-device: ask the user first**, naming its title and start.
+calendars` and ask which one — it is chosen once per list. Only calendars
+the account may write are shown; one chosen earlier that has become
+read-only refuses an appointment (exit 7, `read_only`): ask for another.
+The board never changes an appointment; to move one, `unschedule` it and
+`schedule` it anew, or leave that to the calendar. **`unschedule` deletes
+the event for every device: ask the user first**, naming its title and
+start.
 
 A note may hold links the board turns into buttons: a web address, a mail
 address, `tel:…`, `geo:…`, and `mid:<Message-ID>` for one mail. Put the link
@@ -219,7 +222,7 @@ It is the user's choice about their titles: change it only when asked.
 | 6 | `not_found` | no such card or column; the message lists the columns |
 | 7 | `invalid` | a rule refused it (a column of two words, an empty title); the message says which |
 | 7 | `repeating`, `changed_dates` | a repeating task: see "Repeating tasks". Report the message; do not retry |
-| 7 | `read_only` | the account may only read this list: see "Read". Report the message; do not retry |
+| 7 | `read_only` | the account may only read this list, or the chosen calendar: see "Read" and "Contacts and appointments". Report the message; do not retry |
 
 Never look for the password, in the keyring or anywhere else, and never
 call the CalDAV server yourself: every write must go through the command,

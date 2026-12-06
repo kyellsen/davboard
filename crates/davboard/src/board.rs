@@ -585,9 +585,13 @@ impl Board {
 
     // ── Appointments: made in one calendar of the account ──────────────
 
-    /// The account's calendars an appointment can be made in.
+    /// The account's calendars an appointment can be made in: those that
+    /// hold appointments and that the account may write. A generated one,
+    /// such as a Nextcloud's contact birthdays, is offered to read only.
     pub async fn calendars(&self) -> Result<Vec<List>> {
-        Ok(self.dav.event_calendars().await?)
+        let mut calendars = self.dav.event_calendars().await?;
+        calendars.retain(|calendar| !calendar.read_only);
+        Ok(calendars)
     }
 
     /// Picks the calendar this list's appointments are made in and read
@@ -596,8 +600,10 @@ impl Board {
     pub async fn set_calendar(&mut self, calendar: Option<&str>) -> Result<View> {
         let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
         let chosen = match calendar {
-            Some(wanted) => Some(
-                self.calendars()
+            Some(wanted) => {
+                let found = self
+                    .dav
+                    .event_calendars()
                     .await?
                     .into_iter()
                     .find(|calendar| same(&calendar.href, wanted))
@@ -605,9 +611,12 @@ impl Board {
                         BoardError::Invalid(format!(
                             "{wanted} is no calendar of this account that holds appointments"
                         ))
-                    })?
-                    .href,
-            ),
+                    })?;
+                if found.read_only {
+                    return Err(BoardError::ReadOnly);
+                }
+                Some(found.href)
+            }
             None => None,
         };
         let mut settings = self.settings()?;
@@ -637,6 +646,10 @@ impl Board {
 
     /// Makes an appointment for the card at `href` in the chosen calendar.
     /// The task itself is not written: the appointment names it.
+    ///
+    /// The calendar is asked first what the account may do there: one chosen
+    /// earlier may have become read-only since, and is then refused before
+    /// anything is written.
     pub async fn schedule(&mut self, href: &str, new: &NewEvent) -> Result<View> {
         let layout = self.layout()?;
         let calendar = self.calendar.clone().ok_or_else(|| {
@@ -646,6 +659,15 @@ impl Board {
         })?;
         let resource = self.items.get(href).ok_or(BoardError::Conflict)?;
         let task = Task::read(&Item::parse(&resource.data).map_err(|_| BoardError::Conflict)?);
+        match self.dav.event_calendar(&calendar).await? {
+            Some(found) if found.read_only => return Err(BoardError::ReadOnly),
+            Some(_) => {}
+            None => {
+                return Err(BoardError::Invalid(format!(
+                    "{calendar} is no calendar of this account that holds appointments any more. Pick another."
+                )));
+            }
+        }
         let uid = Uuid::new_v4().to_string();
         let item = event::build(&uid, &task.uid, &task.title, new, &task::now())?;
         let stored = self

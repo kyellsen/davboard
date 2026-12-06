@@ -438,23 +438,38 @@ impl Dav {
     /// there is no calendar that holds tasks. One request, where finding it
     /// among `task_lists` would cost that whole search.
     pub async fn task_list(&self, href: &str) -> Result<Option<List>, DavError> {
+        self.calendar(href, TASKS, "reading the task list").await
+    }
+
+    /// The calendar for appointments at `href`, with what the account may do
+    /// in it: `None` when nothing is there, or what is there holds no
+    /// appointments. One request.
+    pub async fn event_calendar(&self, href: &str) -> Result<Option<List>, DavError> {
+        self.calendar(href, EVENTS, "reading the calendar").await
+    }
+
+    /// The calendar at `href` that can hold `component`, asked alone.
+    async fn calendar(
+        &self,
+        href: &str,
+        component: &str,
+        what: &str,
+    ) -> Result<Option<List>, DavError> {
         let href = collection(href);
         let mut wanted = vec![&names::RESOURCETYPE];
         wanted.extend(LISTED);
         let asked = Propfind::new(&href)
             .with_properties(&wanted)
             .with_depth(Depth::Zero);
-        let what = "reading the task list";
         let answer = match self.in_time(what, self.client.request(asked)).await? {
             Ok(answer) => answer,
             Err(WebDavError::BadStatusCode(StatusCode::NOT_FOUND)) => return Ok(None),
             Err(error) => return Err(failed(what)(error)),
         };
-        let unreadable =
-            |e: ParseResponseError| DavError::Server(format!("reading the task list: {e}"));
+        let unreadable = |e: ParseResponseError| DavError::Server(format!("{what}: {e}"));
         let answer = answer.xml_tree().map_err(unreadable)?;
         let root = answer.root_element();
-        if !is_calendar(root) || !holds(root, TASKS) {
+        if !is_calendar(root) || !holds(root, component) {
             return Ok(None);
         }
         let text = |wanted: &PropertyName| {

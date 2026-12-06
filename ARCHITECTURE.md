@@ -356,6 +356,17 @@ the event, `RELATED-TO:<the task's UID>`; the task is not written at all.
   what it says now. So there is no owned-property list for events and no
   line-preserving edit to prove. A delete carries the ETag the page saw
   (§4).
+- **Only a calendar the account may write is offered** (decided
+  2026-12-06): `Board::calendars` leaves out what the listing reports as
+  read-only — on a Nextcloud the generated "Contact birthdays" — by the same
+  rule and in the same request as for task lists (§12). Choosing such a
+  calendar is refused, and so is an appointment in one chosen before:
+  `Board::schedule` asks the chosen calendar first, in one `PROPFIND`, and
+  answers `BoardError::ReadOnly` before anything is written. **Why:** the
+  server refuses the write anyway, but the user would learn what the
+  calendar is from a failure instead of from the choice; one request per
+  appointment made is the price of hearing it for a calendar whose rights
+  changed since it was chosen.
 - **Reading is one query per load:** a `calendar-query` for the events of
   that calendar that carry a `RELATED-TO` at all (`Dav::linked_events`),
   not the calendar. Without a chosen calendar there is no request.

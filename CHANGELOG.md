@@ -77,6 +77,11 @@ was set, and 0.3.0 is still being added to. What is open is in
   completed ones instead of among the open cards, a load no longer brings
   its tags in line with its title, and reopening it works as for a
   completed one. `cards` says `"completed": true, "cancelled": true`.
+- An appointment is offered only the calendars the account may write: a
+  Nextcloud's generated "Contact birthdays" no longer stands in
+  `davboard calendars` or the page's choice. A calendar chosen earlier that
+  has become read-only refuses the appointment before anything is written
+  (`read_only`).
 
 ## 0.2.0 — 2026-12-05
 

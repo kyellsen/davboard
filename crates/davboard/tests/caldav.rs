@@ -1604,6 +1604,58 @@ async fn a_calendar_that_went_away_leaves_the_board_with_its_cards_and_a_sentenc
     assert!(view.problems[0].contains("appointments"));
 }
 
+#[tokio::test]
+async fn only_a_calendar_the_account_may_write_is_offered_or_written_to() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    let own = server
+        .calendar("Termine", &[CalendarComponent::VEvent])
+        .await;
+    // Generated and shared for reading, like a Nextcloud's contact birthdays.
+    let made = CreateCalendar::new(SHARED)
+        .with_display_name("Geburtstage")
+        .with_components(&[CalendarComponent::VEvent]);
+    server.client_of(OWNER).request(made).await.unwrap();
+    let task = server
+        .put("a", "SUMMARY:TERMIN Thomsen Fichte\nCATEGORIES:TERMIN")
+        .await;
+    drop(server.board(&["TERMIN"]));
+    let mut board = proxy.board(&server);
+    board.load().await.unwrap();
+    proxy.requests();
+
+    // Offered: the one it may write, from the listing that was made anyway.
+    let offered = board.calendars().await.unwrap();
+    let offered: Vec<&str> = offered.iter().map(|c| c.href.as_str()).collect();
+    assert_eq!(offered, [own.as_str()]);
+    assert_eq!(proxy.requests().len(), 3);
+    let refused = board.set_calendar(Some(SHARED)).await;
+    assert!(matches!(refused, Err(BoardError::ReadOnly)), "{refused:?}");
+
+    // Chosen before the board knew to ask: refused when an appointment is
+    // made, before anything is written.
+    let file = server.settings.join(settings::FILE);
+    let mut chosen = settings::load(&file).unwrap();
+    chosen.set_calendar(&server.list, Some(SHARED.to_owned()));
+    settings::save(&file, &chosen).unwrap();
+    let mut board = proxy.board(&server);
+    let view = board.load().await.unwrap();
+    assert_eq!(view.calendar.as_deref(), Some(SHARED));
+    let new = NewEvent {
+        start: "2026-12-10T08:00Z".into(),
+        end: String::new(),
+        location: String::new(),
+    };
+    let refused = board.schedule(&task, &new).await;
+    assert!(matches!(refused, Err(BoardError::ReadOnly)), "{refused:?}");
+    assert_eq!(proxy.puts(), Vec::<String>::new());
+
+    // In the calendar it may write, the appointment is made as ever.
+    board.set_calendar(Some(&own)).await.unwrap();
+    let view = board.schedule(&task, &new).await.unwrap();
+    assert_eq!(view.events.len(), 1);
+}
+
 // ── Repeating tasks: shown, and never ended or rewritten by the board ───────
 
 /// A weekly task whose date of 14 December another client moved: one

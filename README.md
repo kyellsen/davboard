@@ -136,8 +136,9 @@ book and the calendar beside the task list — and adds no place of its own.
   and is gone with it.
 - **A task gets an appointment.** In the details, *New appointment* takes a
   day, optionally from when until when, and a place — the first contact's
-  address is filled in. It is made in a calendar of the account, chosen once
-  per task list, as an ordinary event that names its task; the card shows
+  address is filled in. It is made in a calendar of the account that it may
+  write, chosen once per task list, as an ordinary event that names its
+  task; the card shows
   the next one. The board can delete it again. Moving it is done in the
   calendar, on any device, and the board shows where it stands now.
 
