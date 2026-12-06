@@ -18,6 +18,9 @@ was set, and 0.3.0 is still being added to. What is open is in
 - A layout for a phone-sized window.
 - A board wider than the window moves by wheel, by grabbing its ground, by
   arrows at the edges, and under a card held near an edge.
+- A release archive per processor, x86_64 and aarch64, for every Linux with
+  glibc 2.31 or newer: the binary, an installer that adds the command and
+  the menu entry, and the licence texts of everything inside.
 
 ### Changed
 

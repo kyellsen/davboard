@@ -24,6 +24,7 @@ This file says only where documentation goes **in this repository**.
 | File | Purpose |
 |---|---|
 | `commit.md` | Project-specific commit scopes, if any. The commit standard itself is in `AGENTS.md`, "Conventions" |
+| `release.md` | How a version becomes a release: what to change, the tag, what the workflow publishes. What the archive is made of stays in `scripts/dist.sh` |
 
 Development docs describe *process* — how to commit, how to test, how to
 release. They never paraphrase source code, and never duplicate what

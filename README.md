@@ -12,6 +12,41 @@ list, in which order.
 
 **Author:** Kyell Jensen
 
+## Install
+
+> **Status:** no release is published yet. The archives below are built and
+> tried on one machine; until the first release, build from source.
+
+davboard runs on Linux, on x86_64 and aarch64, on every distribution with
+glibc 2.31 or newer — Debian 11, Ubuntu 20.04, Linux Mint 20 and what came
+after them, Fedora, Arch and CachyOS. It needs a browser and a keyring
+service (KWallet, GNOME Keyring or any other Secret Service).
+
+From a release, take the archive for your processor, then:
+
+```bash
+tar -xzf davboard-<version>-x86_64-unknown-linux-gnu.tar.gz
+cd davboard-<version>-x86_64-unknown-linux-gnu
+./install.sh
+```
+
+That puts the command, an entry in the application menu and the icon under
+`~/.local`, for this user; `sudo PREFIX=/usr/local ./install.sh` installs
+for everyone, and `./install.sh --uninstall` removes it again. The release
+lists the archives' checksums in `SHA256SUMS`. A Flatpak and a Homebrew
+formula are prepared and not published ([ROADMAP.md](ROADMAP.md)).
+
+To build it yourself you need Rust, Node and pnpm, and nothing else of this
+repository's tooling:
+
+```bash
+pnpm --dir web install --frozen-lockfile
+pnpm --dir web exec vite build
+cargo build --release --locked
+```
+
+The result is the one file `target/release/davboard`, with the page inside.
+
 ## Connect your task list
 
 Start `davboard` — from the application menu, or with the command of the same
@@ -198,8 +233,13 @@ The menu (⋯) holds the rest: language, light and dark, signing out.
   local web server and the command line around it
 - `web/` — the board's page, built into the binary
 - `skills/davboard/` — the skill that tells an AI agent how to use the command
-- `scripts/launch.sh`, `packaging/` — what the `davboard` command and the
-  desktop launcher start, and the application icon
+- `packaging/` — what an installed davboard consists of beside the binary:
+  the menu entry, the icon, the installer of the release archive, the
+  Flatpak manifest and the Homebrew formula
+- `scripts/dist.sh`, `scripts/publish.sh` — build the release archives and
+  publish them ([docs/development/release.md](docs/development/release.md))
+- `scripts/launch.sh` — runs the app from a checkout, rebuilding it when the
+  checkout moved on
 - `src/davboard/` — the throwaway CalDAV server behind `just demo` and the tests
 - `tests/` — the Python tiers; the Rust tests are beside their code
 - `local.just` — the app's recipes
