@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
 use crate::{
@@ -26,6 +26,7 @@ use crate::{
     login, net,
     session::{OpenError, Session, blocking},
     setup,
+    stage::Rule,
     task::{Changes, ContactRef},
 };
 
@@ -67,6 +68,22 @@ pub enum Command {
     Columns {
         #[command(subcommand)]
         change: Option<ColumnChange>,
+    },
+    /// Show where this list reads a card's column from — the title or the tags — or set it
+    #[command(
+        long_about = "Show where this list reads a card's column from, or set it.\n\n\
+        title (the default): a title that starts with a column's word in capitals \
+        (ANGEBOT Müller) stands in that column, whatever its tags say, and a move writes \
+        that word in front of the title as well as the column's tag. Works in every app, \
+        also on a phone that shows no tags.\n\n\
+        tags: the column is read from the tags alone, and a move changes only the tags; \
+        a title is never read for a column and never rewritten. The column shows only in \
+        apps that show tags.\n\n\
+        Switching rewrites no card."
+    )]
+    StageRule {
+        #[command(subcommand)]
+        change: Option<StageRuleChange>,
     },
     /// Create a card
     Add(Add),
@@ -168,11 +185,35 @@ pub enum ColumnChange {
     Remove { name: String },
 }
 
+#[derive(Subcommand)]
+pub enum StageRuleChange {
+    /// Read the column from this, from now on; no card is rewritten
+    Set { rule: RuleName },
+}
+
+/// A stage rule as the command line names it.
+#[derive(Clone, Copy, ValueEnum)]
+pub enum RuleName {
+    /// The title's first word in capitals, then the tags; a move rewrites both
+    Title,
+    /// The tags alone; a move never touches the title
+    Tags,
+}
+
+impl From<RuleName> for Rule {
+    fn from(name: RuleName) -> Self {
+        match name {
+            RuleName::Title => Rule::Title,
+            RuleName::Tags => Rule::Tags,
+        }
+    }
+}
+
 #[derive(Args)]
 pub struct Add {
-    /// The title, without the column's keyword: --column puts it in front
+    /// The title, without the column's keyword: --column puts it in front (stage rule title)
     pub title: String,
-    /// The column to put it in; without it the title's first word decides
+    /// The column to put it in; without it the title's first word decides (stage rule title)
     #[arg(long)]
     pub column: Option<String>,
     /// A note under the title
@@ -488,7 +529,15 @@ fn card(view: &View, uid: &str) -> Done {
 }
 
 fn columns(view: &View) -> Value {
-    json!({"columns": view.columns, "suggestions": view.suggestions})
+    json!({
+        "columns": view.columns,
+        "suggestions": view.suggestions,
+        "stage_rule": view.stage_rule,
+    })
+}
+
+fn stage_rule(view: &View) -> Value {
+    json!({"list": view.list, "stage_rule": view.stage_rule})
 }
 
 /// The cards a filter asks for, with the contacts and appointments of those.
@@ -521,6 +570,7 @@ fn list_cards(view: &View, filter: &Cards) -> Done {
     Ok(json!({
         "list": view.list,
         "columns": view.columns,
+        "stage_rule": view.stage_rule,
         "cards": cards,
         "people": people,
         "events": events,
@@ -536,6 +586,10 @@ async fn on_board(command: Command, board: &mut Board, view: View) -> Done {
         Command::Columns {
             change: Some(change),
         } => change_columns(board, &view, change).await,
+        Command::StageRule { change: None } => Ok(stage_rule(&view)),
+        Command::StageRule {
+            change: Some(StageRuleChange::Set { rule }),
+        } => Ok(stage_rule(&board.set_stage_rule(rule.into())?)),
         Command::Add(new) => {
             let column = match &new.column {
                 Some(name) => Some(column(&view, name)?.to_owned()),

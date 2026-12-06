@@ -267,6 +267,48 @@ def test_columns_are_changed_from_the_command_line(cli: Cli) -> None:
     assert cli.ok("columns", "remove", "abrechnung")["columns"] == COLUMNS
 
 
+def test_the_stage_rule_is_switched_from_the_command_line(cli: Cli) -> None:
+    list_href = cli.ok("status")["list"]
+    assert cli.ok("stage-rule") == {"list": list_href, "stage_rule": "title"}
+    etags = {card["uid"]: card["etag"] for card in cli.ok("cards", "--all")["cards"]}
+
+    # The switch rewrites no card, and loading under the tags rule writes nothing.
+    assert cli.ok("stage-rule", "set", "tags") == {"list": list_href, "stage_rule": "tags"}
+    shown = cli.ok("cards", "--all")
+    assert shown["stage_rule"] == "tags"
+    assert {card["uid"]: card["etag"] for card in shown["cards"]} == etags
+    assert all(card["keyword"] is None for card in shown["cards"])
+    assert cli.ok("columns")["stage_rule"] == "tags"
+
+    # A card created in a column gets the tag and no word; a move changes only tags.
+    card = cli.ok("add", "Müller Weide", "--column", "ANGEBOT", "--tag", "Stammkunde")
+    assert (card["title"], card["column"], card["tags"]) == (
+        "Müller Weide",
+        "ANGEBOT",
+        ["ANGEBOT", "Stammkunde"],
+    )
+    moved = cli.ok("move", card["uid"], "--column", "termin")
+    assert (moved["title"], moved["column"], moved["tags"]) == (
+        "Müller Weide",
+        "TERMIN",
+        ["TERMIN", "Stammkunde"],
+    )
+    assert "SUMMARY:Müller Weide\r\n" in cli.caldav.request("GET", moved["href"]).decode()
+
+    # Only the two rules are names; anything else is a usage error.
+    assert (
+        subprocess.run(
+            [BINARY, "stage-rule", "set", "both"],
+            env=cli.environment,
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 2
+    )
+    assert cli.ok("stage-rule", "set", "title")["stage_rule"] == "title"
+    assert cli.ok("stage-rule")["stage_rule"] == "title"
+
+
 def test_each_kind_of_failure_has_its_exit_code(cli: Cli) -> None:
     card = cli.ok("cards", "--no-column")["cards"][0]
 

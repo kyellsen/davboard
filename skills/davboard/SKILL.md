@@ -56,18 +56,20 @@ davboard cards --column ANGEBOT   # one column (the name's case does not matter)
 davboard cards --no-column        # what stands in no column
 davboard cards --all              # completed cards too
 davboard columns                  # the columns in order, and tags that could become one
+davboard stage-rule               # where this list reads a card's column from: title or tags
 ```
 
 A card: `uid` (its id for every other command), `title`, `note`, `due`
 (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`, or null), `completed`, `tags`,
-`contacts` (`name`, `href`), `column` (null: no column), `keyword`,
+`contacts` (`name`, `href`), `column` (null: no column), `keyword` (always
+null under the `tags` rule),
 `modified` (the last change, UTC), `etag`. Cards come in the list's manual
 order, completed ones after the open ones.
 
 Beside `cards`, the answer carries `people` — the linked contacts as the
 address book has them now: `name`, `org`, `phones`, `emails`, `addresses`,
 `urls` —, `events` — the appointments by the card's `uid`, the earliest
-first —, `calendar` and `problems`: sentences about what could not be read
+first —, `calendar`, `stage_rule` and `problems`: sentences about what could not be read
 beside the tasks. Report a problem; the cards are complete all the same.
 
 `davboard lists` shows the account's task lists (`href`, `name`, `color`,
@@ -90,6 +92,7 @@ davboard columns add RECHNUNG
 davboard columns rename ANGEBOT OFFERTE
 davboard columns set ANFRAGE ANGEBOT TERMIN     # all columns, in this order
 davboard columns remove RECHNUNG                # its cards keep tag and title
+davboard stage-rule set tags                    # or title; ask first, see below
 ```
 
 Each answers with the card, or the columns, as it is afterwards. Take the
@@ -146,7 +149,11 @@ happen and ask before that too.
 
 ## How a card finds its column
 
-A column is a tag, and always one word of letters (ANGEBOT, Termin).
+A column is a tag, and always one word of letters (ANGEBOT, Termin). Each
+list has a **stage rule**, `title` (the default) or `tags`; `stage_rule` in
+the answer of `cards`, `columns` and `stage-rule` says which.
+
+Under `title`:
 
 1. A title that **starts with a word in capitals** names its stage itself:
    `ANGEBOT Müller Weide` stands in ANGEBOT.
@@ -163,6 +170,14 @@ a title yourself when adding — `add "Müller Weide" --column ANGEBOT` makes
 Adding a column changes no card. A card can carry the tag of a second
 column as a label; its title says which column it stands in, and the second
 tag goes when the card is moved.
+
+Under `tags`, the column is read from the tags alone — of the columns a card
+is tagged with, the first in column order — and a title is never read for a
+column and never rewritten: `ANGEBOT Müller Weide` is just a title there.
+`add --column` and `move` set the tag and leave the title as given.
+
+`davboard stage-rule set title|tags` switches a list and rewrites no card.
+It is the user's choice about their titles: change it only when asked.
 
 ## When it fails
 
