@@ -117,6 +117,11 @@ column changes nothing but its place. On the board the word is not repeated
 on the card, since the column head or a tag already shows it; typing in the
 card shows the whole title.
 
+**A column's tag is taken from a task only when the task changes column** —
+by a drag, or by a retyped first word. Making a column out of a tag that is
+in use changes no task: a card whose title names another column stays there
+and keeps the tag as a label.
+
 Any first word of two or more capital letters counts — `PV Anlage prüfen`
 reads as stage `PV`. With no column of that name the card stands in
 **No column** and gets the tag `PV`. Dragged into ANGEBOT it becomes

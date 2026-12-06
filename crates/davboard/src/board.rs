@@ -259,15 +259,23 @@ impl Board {
     }
 
     /// Replaces the columns: a new one, a new order, one fewer.
+    ///
+    /// The list is read again first, and mirrored under the columns as they
+    /// were: a task another client stored since the last load would
+    /// otherwise meet rule 1 for the first time with the new columns, and
+    /// lose a tag only because it is a column now.
     pub async fn set_columns(&mut self, columns: &[String]) -> Result<View> {
         let columns = settings::clean_columns(columns).map_err(BoardError::Invalid)?;
+        self.load().await?;
         self.save(&columns)?;
         self.follow_titles(&columns).await?;
         Ok(self.view(columns))
     }
 
     /// Renames a column and, on every task, its tag and its title keyword.
+    /// Starts from the list as the server holds it, as `set_columns` does.
     pub async fn rename_column(&mut self, from: &str, to: &str) -> Result<View> {
+        self.load().await?;
         let mut columns = self.columns()?;
         let at = columns
             .iter()

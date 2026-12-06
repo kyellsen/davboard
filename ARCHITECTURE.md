@@ -127,10 +127,22 @@ The rules are in `stage.rs` and, for the user, in the README. The reasons:
 - **The title can name the stage, and wins**, because not every client shows
   or edits tags — and the title is the one field all of them do. A task can be
   moved from any device by retyping its first word.
-- **The board follows the title on load**: it makes the tags of an open task
-  agree with its title's keyword, so a client that filters by tag sees the
-  same stage. These are the only writes a load makes. A completed task is not
-  touched.
+- **The board follows the title on load**: where the tags of an open task do
+  not name its title's keyword yet, it puts that tag in and takes every other
+  column's tag out, so a client that filters by tag sees the task move. These
+  are the only writes a load makes. A completed task is not touched.
+- **A column's tag leaves a task only when the task changes its stage**
+  (decided 2026-12-06): by a drag, or by a retyped first word, which a load
+  sees as a keyword the tags do not name yet. Tags that name the title's
+  stage already are left as they are. So creating or renaming a column takes
+  no tag from any task, and a column change reads the list again first, so
+  that every task has met the first rule under the columns as they were. The
+  price is a task with two column tags — the title says which one it stands
+  in, and a client that filters by tag lists it under both, as it did before
+  the second tag was a column.
+  **Why:** the board used to drop every other column's tag on every load,
+  so a column named like a tag in use took that tag from each open task
+  whose title named another stage (LOGBOOK.md, 2026-12-06).
 - **A drag writes the stage into the title** (decided 2026-12-05): the card
   leaves with the column's keyword in front and the column's tag, and a drag
   into "No column" takes both away. So a card the board moved shows its stage

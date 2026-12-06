@@ -698,6 +698,83 @@ async fn columns_are_created_reordered_renamed_and_removed() {
 }
 
 #[tokio::test]
+async fn a_column_named_like_a_tag_in_use_takes_that_tag_from_no_task() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    let keyword = server
+        .put("a", "SUMMARY:ANGEBOT Müller\nCATEGORIES:Privat,ANGEBOT")
+        .await;
+    let tagged = server
+        .put("b", "SUMMARY:Hansen Fichte\nCATEGORIES:Privat")
+        .await;
+    drop(server.board(&["ANGEBOT"]));
+    let mut board = proxy.board(&server);
+    board.load().await.unwrap();
+    assert_eq!(proxy.puts(), Vec::<String>::new());
+    // Stored by another client since the board loaded: its tags do not name
+    // its title's stage yet.
+    let late = server
+        .put("c", "SUMMARY:ANGEBOT Petersen\nCATEGORIES:Privat")
+        .await;
+
+    let view = board
+        .set_columns(&names(&["ANGEBOT", "Privat"]))
+        .await
+        .unwrap();
+    // The late task got its stage's tag; the column itself wrote nothing.
+    assert_eq!(proxy.puts(), std::slice::from_ref(&late));
+    assert_eq!(titles(&view, Some("Privat")), ["Hansen Fichte"]);
+    assert_eq!(
+        titles(&view, Some("ANGEBOT")),
+        ["ANGEBOT Müller", "ANGEBOT Petersen"]
+    );
+    assert_eq!(
+        card(&view, "ANGEBOT Müller").task.tags,
+        ["Privat", "ANGEBOT"]
+    );
+    assert_eq!(
+        card(&view, "ANGEBOT Petersen").task.tags,
+        ["ANGEBOT", "Privat"]
+    );
+
+    // Nor does a later load, or taking the column away again.
+    proxy.board(&server).load().await.unwrap();
+    board.set_columns(&names(&["ANGEBOT"])).await.unwrap();
+    assert_eq!(proxy.puts(), Vec::<String>::new());
+    for data in server.held(&[&keyword, &tagged, &late]).await {
+        assert!(data.contains("Privat"), "{data}");
+    }
+}
+
+#[tokio::test]
+async fn a_column_renamed_to_a_tag_in_use_takes_that_tag_from_no_task() {
+    let server = Server::start();
+    server
+        .put("a", "SUMMARY:TERMIN Müller\nCATEGORIES:Privat,TERMIN")
+        .await;
+    let mut board = server.board(&["ANGEBOT", "TERMIN"]);
+    board.load().await.unwrap();
+    // Stored by another client since the board loaded.
+    server
+        .put("b", "SUMMARY:TERMIN Petersen\nCATEGORIES:Privat")
+        .await;
+
+    let view = board.rename_column("ANGEBOT", "Privat").await.unwrap();
+    assert_eq!(view.columns, ["Privat", "TERMIN"]);
+    assert_eq!(
+        titles(&view, Some("TERMIN")),
+        ["TERMIN Müller", "TERMIN Petersen"]
+    );
+    assert_eq!(card(&view, "TERMIN Müller").task.tags, ["Privat", "TERMIN"]);
+    assert_eq!(
+        card(&view, "TERMIN Petersen").task.tags,
+        ["TERMIN", "Privat"]
+    );
+    let again = server.board_reusing_settings().load().await.unwrap();
+    assert_eq!(again.cards, view.cards);
+}
+
+#[tokio::test]
 async fn the_task_lists_of_the_account_are_found_from_the_server_url() {
     let server = Server::start();
     let lists = server.dav().task_lists().await.unwrap();

@@ -121,6 +121,10 @@ a title yourself when adding — `add "Müller Weide" --column ANGEBOT` makes
 `ANGEBOT Müller Weide`. A first word in capitals that names no column
 (`PV Anlage prüfen`) is kept as it is.
 
+Adding a column changes no card. A card can carry the tag of a second
+column as a label; its title says which column it stands in, and the second
+tag goes when the card is moved.
+
 ## When it fails
 
 | Exit | `error` | Do |

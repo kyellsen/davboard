@@ -52,3 +52,20 @@ grep -n "DROPPED_OUTSIDE_OF_ANY" web/node_modules/svelte-dnd-action/dist/index.m
 ```
 
 No test holds this: the page has no browser tier (ROADMAP.md).
+
+## 2026-12-06 — A new column took its tag from cards in other columns
+
+Found by the test audit with a probe, before it happened on the real list:
+with the column ANGEBOT and a task `ANGEBOT Müller` tagged `Privat, ANGEBOT`,
+creating a column "Privat" rewrote the task's tags to `ANGEBOT`. Rule 1
+dropped "every other column's tag" on every load, and "Privat" had just
+become one; removing the column again did not bring the tag back. The board
+offers the tags in use as new columns, so this was the suggested path.
+
+Rule 1 now replaces column tags only where the tags do not name the title's
+stage yet (ARCHITECTURE.md §5). The proof is the test that counts the writes
+of a column change:
+
+```bash
+cargo test -p davboard --test caldav tag_in_use
+```

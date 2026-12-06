@@ -4,10 +4,17 @@
 //! capitals (`ANGEBOT Müller Weide`) — the one carrier every client shows and
 //! edits, Apple Reminders included. Where both speak, the title wins:
 //!
-//! 1. A title that starts with a keyword: that word is the stage. The tags are
-//!    made to contain it and to drop every other column's tag.
+//! 1. A title that starts with a keyword: that word is the stage. Tags that
+//!    do not name it yet are made to: its tag goes in, every other column's
+//!    tag goes out.
 //! 2. Otherwise the first tag that is a column decides.
 //! 3. Otherwise the task stands in the catch-all column.
+//!
+//! A column's tag is taken from a task only when the task changes its stage:
+//! by a drag, or by a first word retyped on another device, which shows as a
+//! keyword the tags do not name yet. Tags that name the title's stage already
+//! are left as they are, whatever else they hold — a tag that became a
+//! column after the task got it stays on the task.
 //!
 //! A card dragged into a column leaves with that column's keyword in front of
 //! its title and the column's tag: a keyword that named another column is
@@ -68,11 +75,31 @@ pub fn resolve(title: &str, tags: &[String], columns: &[String]) -> Stage {
     };
     let column = column_of(columns, word).cloned();
     let stage_tag = column.clone().unwrap_or_else(|| word.to_owned());
-    let wanted = with_stage(tags, columns, Some(&stage_tag));
+    let wanted = if tags.iter().any(|tag| same(tag, &stage_tag)) {
+        spelled(tags, &stage_tag)
+    } else {
+        with_stage(tags, columns, Some(&stage_tag))
+    };
     Stage {
         column,
         tags: (wanted != tags).then_some(wanted),
     }
+}
+
+/// `tags` with the tag `stage` in exactly this spelling, once, and every
+/// other tag untouched.
+fn spelled(tags: &[String], stage: &str) -> Vec<String> {
+    let mut found = false;
+    tags.iter()
+        .filter(|tag| !same(tag, stage) || !std::mem::replace(&mut found, true))
+        .map(|tag| {
+            if same(tag, stage) {
+                stage.to_owned()
+            } else {
+                tag.clone()
+            }
+        })
+        .collect()
 }
 
 /// `tags` without any column's tag, and with `stage` where the first of them
@@ -209,6 +236,29 @@ mod tests {
         // No tags at all: the keyword becomes one.
         let stage = resolve("ANGEBOT Müller", &[], &columns());
         assert_eq!(stage.tags, Some(strings(&["ANGEBOT"])));
+    }
+
+    #[test]
+    fn rule_1_tags_that_name_the_stage_already_keep_every_other_tag() {
+        // "Privat" was a label on this card before it became a column.
+        let columns = strings(&["ANFRAGE", "ANGEBOT", "Privat"]);
+        let tags = strings(&["Privat", "ANGEBOT"]);
+        let stage = resolve("ANGEBOT Müller", &tags, &columns);
+        assert_eq!(stage.column.as_deref(), Some("ANGEBOT"));
+        assert_eq!(stage.tags, None);
+
+        // A retyped keyword is a move: every stage the card stood in goes.
+        let stage = resolve("ANFRAGE Müller", &tags, &columns);
+        assert_eq!(stage.column.as_deref(), Some("ANFRAGE"));
+        assert_eq!(stage.tags, Some(strings(&["ANFRAGE"])));
+
+        // Only the spelling is corrected, and a tag written twice is one.
+        let tags = strings(&["Privat", "angebot", "Werkstatt", "ANGEBOT"]);
+        let stage = resolve("ANGEBOT Müller", &tags, &columns);
+        assert_eq!(
+            stage.tags,
+            Some(strings(&["Privat", "ANGEBOT", "Werkstatt"]))
+        );
     }
 
     #[test]
