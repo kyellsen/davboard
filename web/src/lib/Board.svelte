@@ -8,7 +8,11 @@
     SOURCES,
     TRIGGERS,
     type DndEvent,
+    type DndZoneAttributes,
+    type Item as DndItem,
+    type Options as DndOptions,
   } from 'svelte-dnd-action';
+  import type { ActionReturn } from 'svelte/action';
   import {
     ApiError,
     api,
@@ -390,6 +394,33 @@
         return withCard(href, (c) => ({ ...c, column, sort: place }))(shown);
       },
     );
+  }
+
+  /**
+   * `dndzone`, with every change of its options handed on a second time once
+   * the DOM has caught up. The library wires the elements it finds in the
+   * zone when its options change — role, tab stop, the listener a drag
+   * starts on — and Svelte runs that before the `{#each}` inside has
+   * inserted a card that is new in it: one just added, one another device
+   * made, one the cleared filter brings back. That card was not draggable
+   * until the next change of the lane.
+   */
+  function zone<T extends DndItem>(
+    node: HTMLElement,
+    options: DndOptions<T>,
+  ): ActionReturn<DndOptions<T>, DndZoneAttributes<T>> {
+    const inner = dndzone(node, options);
+    let latest = options;
+    return {
+      update(next) {
+        latest = next;
+        inner.update?.(next);
+        void tick().then(() => {
+          if (latest === next) inner.update?.(next);
+        });
+      },
+      destroy: () => inner.destroy?.(),
+    };
   }
 
   /**
@@ -1122,7 +1153,7 @@
       class="cards"
       data-lane={index}
       aria-label={lane.column ?? t('noColumn')}
-      use:dndzone={{
+      use:zone={{
         items: lane.cards,
         type: 'card',
         flipDurationMs: FLIP,
@@ -1306,7 +1337,7 @@
         {/if}
         <div
           class="columns"
-          use:dndzone={{
+          use:zone={{
             items: lanes.slice(1),
             type: 'column',
             flipDurationMs: FLIP,

@@ -8,6 +8,7 @@ what the page shows. Anything else on the page is still driven by hand
 command.
 """
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -208,6 +209,30 @@ def test_the_add_line_of_a_column_creates_a_card_there(page: Page, board: Board)
 
     assert tags(held(board)["ANGEBOT Hansen Linde"]) == {"ANGEBOT"}
     expect(cards(page, "ANGEBOT").filter(has_text="Hansen Linde")).to_be_visible()
+
+
+def test_a_card_just_made_on_the_add_line_drags_at_the_first_attempt(
+    page: Page, board: Board
+) -> None:
+    """A card new in a column was not wired for dragging: the first drag did nothing."""
+    page.get_by_role("textbox", name="Add a task in ANGEBOT").click()
+    page.keyboard.type("Hansen Linde")
+    with answered(page, "POST", "/tasks"):
+        page.keyboard.press("Enter")
+    made = cards(page, "ANGEBOT").filter(has_text="Hansen Linde")
+    # The server's card, no longer the one the page showed while it was on its way.
+    expect(made).to_have_attribute("data-href", re.compile(r"\.ics$"))
+
+    page.mouse.move(*centre(made))
+    page.mouse.down()
+    page.mouse.move(*centre(stack(page, "TERMIN")), steps=10)
+    expect(cards(page, "TERMIN").filter(has_text="Hansen Linde")).to_be_attached()
+    with answered(page, "POST", "/tasks/move"):
+        page.mouse.up()
+
+    tasks = held(board)
+    assert "ANGEBOT Hansen Linde" not in tasks
+    assert tags(tasks["TERMIN Hansen Linde"]) == {"TERMIN"}
 
 
 def test_the_checkbox_completes_a_card_and_it_leaves_the_open_ones(

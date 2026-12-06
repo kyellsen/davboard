@@ -85,6 +85,10 @@ was set, and 0.3.0 is still being added to. What is open is in
 - A server that refuses an entry because the calendar does not take that
   kind of entry says "The server did not allow the change." (`denied`); it
   used to say that the task had changed elsewhere.
+- A card that newly appears in a column — just added, made on another
+  device and shown after `r`, or back after the filter is cleared — drags
+  at the first attempt, and so does a new column. After a switch of the
+  list, the keyboard reaches the cards in "No column" at once.
 
 ## 0.2.0 — 2026-12-05
 

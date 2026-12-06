@@ -181,3 +181,25 @@ Tags the old rule wrote stay. The proof:
 cargo test -p davboard --lib capitals
 cargo test -p davboard --test caldav stage_rules
 ```
+
+## 2026-12-06 — A card new in a column could not be dragged at the first attempt
+
+Found while the browser tests were written, not on the real list: a card
+just created on the add line, one another device made and `r` showed, and
+every card the cleared filter brought back had no `role="listitem"`, no tab
+stop and no listener a drag starts on; the first mouse drag did nothing.
+`svelte-dnd-action` wires the children of its zone when its options change,
+and Svelte 5 runs an action's update in a render effect that comes before
+the `{#each}` inside the zone has inserted the new element. A new column
+was the same, and so was a switch of the list: the cards of "No column"
+had no tab stop, so the keyboard could not focus them. Reproduced with a
+scripted Chromium against the demo's data, each case before and after.
+
+The zone now hands every change of its options to the library a second
+time once the DOM has caught up (`zone` in `web/src/lib/Board.svelte`).
+The proof:
+
+```bash
+just test-system tests/system/test_page.py
+```
+
