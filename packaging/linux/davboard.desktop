@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=davboard
+GenericName=Kanban Board
+GenericName[de]=Kanban-Board
+Comment=Kanban board on a CalDAV task list
+Comment[de]=Kanban-Board auf einer CalDAV-Aufgabenliste
+Exec=davboard
+Icon=davboard
+Terminal=false
+StartupNotify=false
+Categories=Office;ProjectManagement;
+Keywords=kanban;board;tasks;todo;CalDAV;Nextcloud;
+Keywords[de]=Kanban;Board;Aufgaben;Todo;CalDAV;Nextcloud;

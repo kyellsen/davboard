@@ -42,6 +42,11 @@ run *args: web
 
 alias serve := run
 
+# Build the release archive for one target into dist/ (the release workflow runs it once per target)
+[group('app')]
+dist target="x86_64-unknown-linux-gnu": web
+    scripts/dist.sh {{ target }}
+
 # Start the board on a throwaway CalDAV server with sample tasks -- no sign-in, nothing kept
 [group('app')]
 demo: web

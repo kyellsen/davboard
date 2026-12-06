@@ -1,0 +1,25 @@
+# cargo-about's configuration: the notices of the crates inside the release
+# binary, written into the archive's THIRD-PARTY-LICENSES.md by
+# scripts/dist.sh from packaging/third-party.hbs. MIT, Apache-2.0, ISC and
+# BSD each ask a binary to carry their notice; this is how it does.
+#
+# `accepted` repeats what deny.toml allows, MPL-2.0 included: cargo-about has
+# no per-crate exception and refuses a licence it was not told. deny.toml
+# stays the one place that decides -- the gate reads it, this file only has to
+# keep up, and dist.sh fails loudly when it does not.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "ISC",
+    "BSD-3-Clause",
+    "Zlib",
+    "Unlicense",
+    "Unicode-3.0",
+    "MPL-2.0",
+]
+# The targets a release is built for (the release workflow's matrix): crates
+# only another platform pulls in are not in the binary.
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true

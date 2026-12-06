@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What a software centre shows about davboard (AppStream). A release adds
+     its entry under <releases> (docs/development/release.md). -->
+<component type="desktop-application">
+  <id>io.github.kyellsen.davboard</id>
+  <name>davboard</name>
+  <summary>Kanban board on a CalDAV task list</summary>
+  <summary xml:lang="de">Kanban-Board auf einer CalDAV-Aufgabenliste</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.kyellsen">
+    <name>Kyell Jensen</name>
+  </developer>
+  <description>
+    <p>
+      davboard shows a task list you already have as a kanban board. The tasks
+      stay on your CalDAV server, the same list your phone and your mail client
+      show, and every change on the board is written straight back to it.
+      davboard keeps no database of its own.
+    </p>
+    <ul>
+      <li>Columns are tags; drag a task to move it</li>
+      <li>Every task list of the account, each with its own columns</li>
+      <li>Sign in on your Nextcloud's own page, or with an app password on any other CalDAV server</li>
+      <li>The access is kept in the system keyring, never in a file</li>
+      <li>Every operation is also a command that answers in JSON</li>
+    </ul>
+    <p>
+      The board opens in your web browser and is served on this computer only.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.kyellsen.davboard.desktop</launchable>
+  <url type="homepage">https://github.com/kyellsen/davboard</url>
+  <url type="bugtracker">https://github.com/kyellsen/davboard/issues</url>
+  <url type="vcs-browser">https://github.com/kyellsen/davboard</url>
+  <categories>
+    <category>Office</category>
+    <category>ProjectManagement</category>
+  </categories>
+  <keywords>
+    <keyword>kanban</keyword>
+    <keyword>tasks</keyword>
+    <keyword>todo</keyword>
+    <keyword>CalDAV</keyword>
+    <keyword>Nextcloud</keyword>
+  </keywords>
+  <provides>
+    <binary>davboard</binary>
+  </provides>
+  <screenshots>
+    <screenshot type="default">
+      <caption>A task list as a board, with the account's lists in the sidebar</caption>
+      <image type="source" width="1600" height="900">https://raw.githubusercontent.com/kyellsen/davboard/main/docs/images/board.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1" />
+</component>

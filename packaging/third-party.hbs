@@ -1,0 +1,19 @@
+# Third-party licences
+
+davboard is licensed under the MIT licence (see LICENSE). The binary contains
+the software below, each under the licence that follows its list.
+
+## Rust crates
+
+{{#each licenses}}
+### {{{name}}}
+
+{{#each used_by}}
+- {{crate.name}} {{crate.version}}{{#if crate.repository}} — {{{crate.repository}}}{{/if}}
+{{/each}}
+
+```
+{{{text}}}
+```
+
+{{/each}}
