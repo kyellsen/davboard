@@ -130,10 +130,12 @@ planned.
   languages; the reason a rule refused something is English inside a
   translated sentence.
 - **Offline use, and a store of its own.** Not planned at all (VISION.md).
-- **Browser tests of the rest of the page.** Six gestures are driven in a
-  headless Chromium (`tests/system/test_page.py`). Touch, the phone layout,
-  the sign-in views, editing the columns, the card's dialog, the sidebar,
-  sorting and the filter are covered by hand only; the API beneath them is
+- **Browser tests of the rest of the page.** The everyday gestures are
+  driven in a headless Chromium (`tests/system/test_page.py`): dragging,
+  typing, adding, completing, a change made elsewhere, and the button that
+  opens the sidebar. Touch, the phone layout, the sign-in views, editing the
+  columns, the card's dialog, choosing a list in the sidebar, sorting and
+  the filter are covered by hand only; the API beneath them is
   tested.
 
 An MCP server, an app window and a way from a mail to a task were on this

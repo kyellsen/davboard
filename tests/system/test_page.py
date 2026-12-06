@@ -1,11 +1,11 @@
 """The page of the built binary, driven in a browser, judged on the CalDAV server.
 
-Six gestures, each made as a user makes it — real pointer and key events in
-headless Chromium — and each judged by what Radicale holds afterwards, not by
-what the page shows. Anything else on the page is still driven by hand
-(AGENTS.md §2a). `just test-system` installs the browser first (local.just,
-`test-system-local`); without it the `browser` fixture fails and names the
-command.
+The everyday gestures, each made as a user makes it — real pointer and key
+events in headless Chromium — and each judged by what Radicale holds
+afterwards where it writes, not by what the page shows. Anything else on
+the page is still driven by hand (AGENTS.md §2a). `just test-system`
+installs the browser first (local.just, `test-system-local`); without it the
+`browser` fixture fails and names the command.
 """
 
 import re
@@ -274,3 +274,21 @@ def test_a_change_made_elsewhere_is_said_and_kept(page: Page, board: Board) -> N
     expect(card(page, "Seilprüfung am Freitag")).to_be_visible()
     expect(card(page, "und ablegen")).to_have_count(0)
     assert board.caldav.request("GET", href) == foreign
+
+
+def test_the_lists_button_stays_under_the_pointer(page: Page) -> None:
+    """It moved with the bar when the lists closed: opening them again took a mouse move."""
+    button = page.get_by_role("button", name="Lists", exact=True)
+    lists = page.get_by_role("complementary", name="Lists")
+    expect(lists).to_be_visible()
+    before = button.bounding_box()
+    spot = centre(button)
+
+    page.mouse.click(*spot)
+    expect(lists).to_be_hidden()
+    assert button.bounding_box() == before
+
+    # A second click without moving the pointer opens them again.
+    page.mouse.click(*spot)
+    expect(lists).to_be_visible()
+    assert button.bounding_box() == before

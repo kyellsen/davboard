@@ -36,9 +36,12 @@ body {
   grid-auto-rows: 0;
 }
 
-/* The board's frame: the lists beside it, the bar above it. */
+/* The board's frame: the bar across the top, the lists below it beside the
+   board. The bar does not move when the lists open or close, so neither does
+   the button that opens and closes them. */
 .shell {
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   /* The safe areas of a phone held sideways, or with a home indicator. */
@@ -50,10 +53,16 @@ body {
   grid-template-columns: auto minmax(0, 1fr);
 }
 
+.shell > .bar {
+  grid-column: 1 / -1;
+}
+
 .main {
   position: relative;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-row: 2;
+  grid-column: -2;
+  grid-template-rows: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
 }
@@ -250,6 +259,11 @@ input[type='radio'] {
   width: 1.3rem;
   height: 1.3rem;
   color: var(--accent);
+}
+
+.bar .brand {
+  margin: 0 0.4rem 0 0.15rem;
+  white-space: nowrap;
 }
 
 .bar .list {
@@ -849,7 +863,8 @@ button.more.right {
     background: var(--veil);
   }
 
-  .bar .sync {
+  .bar .sync,
+  .bar .brand {
     display: none;
   }
 

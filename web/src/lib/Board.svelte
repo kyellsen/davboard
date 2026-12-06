@@ -30,6 +30,7 @@
   import CardView from './CardView.svelte';
   import { explain, language, t } from './i18n.svelte';
   import Icon, { type IconName } from './Icon.svelte';
+  import Logo from './Logo.svelte';
   import { isColumnName } from './lang';
   import {
     buildLanes,
@@ -1230,92 +1231,88 @@
 {/snippet}
 
 <div class="shell" class:with-sidebar={sidebar}>
+  <header class="bar glass">
+    <button
+      class="icon-button"
+      class:active={sidebar}
+      onclick={toggleSidebar}
+      title={t('listsKey')}
+      aria-label={t('lists')}
+      aria-expanded={sidebar}
+    >
+      <Icon name="sidebar" />
+    </button>
+    <span class="brand"><Logo /> davboard</span>
+    <h1 class="list">
+      <span class="dot" style:--dot={currentList?.color}></span>
+      <span class="name">{listName}</span>
+    </h1>
+    {#if view !== null && !synced}<span class="sync">{t('syncing')}</span>{/if}
+    {#if readOnly}
+      <span class="read-only" title={t('readOnly')}>
+        <Icon name="lock" /><span>{t('readOnly')}</span>
+      </span>
+    {/if}
+    <span class="grow"></span>
+    <label class="filter">
+      <Icon name="search" />
+      <input
+        bind:this={filterInput}
+        bind:value={filter}
+        type="search"
+        placeholder={t(roomy ? 'filterKey' : 'filter')}
+        aria-label={t('filter')}
+      />
+    </label>
+    <div class="menu-anchor">
+      <button
+        class="icon-button"
+        onclick={() => (menu = !menu)}
+        title={t('menu')}
+        aria-label={t('menu')}
+        aria-haspopup="menu"
+        aria-expanded={menu}
+      >
+        <Icon name="more" />
+      </button>
+      {#if menu}
+        <div class="menu glass" role="menu">
+          <button role="menuitemcheckbox" aria-checked={showDone} onclick={() => pick(toggleDone)}>
+            {@render entry('eye', t(showDone ? 'hideCompleted' : 'showCompleted'), 'd')}
+          </button>
+          <button role="menuitem" onclick={() => pick(reloadSaying)}>
+            {@render entry('reload', t('reload'), 'r')}
+          </button>
+          <button role="menuitem" onclick={() => pick(() => (theme = toggleTheme()))}>
+            {@render entry(
+              theme === 'dark' ? 'sun' : 'moon',
+              t(theme === 'dark' ? 'light' : 'dark'),
+              't',
+            )}
+          </button>
+          <button role="menuitem" onclick={() => pick(language.toggle)}>
+            {@render entry('globe', t('language'))}
+          </button>
+          <button role="menuitem" onclick={() => pick(() => (help = true))}>
+            {@render entry('keyboard', t('shortcuts'), '?')}
+          </button>
+          {#if !session.fixed}
+            <hr />
+            <div class="who">{who}</div>
+            <button role="menuitem" class="danger" onclick={() => pick(() => void signOut())}>
+              {@render entry('exit', t('signOut'))}
+            </button>
+          {/if}
+        </div>
+      {/if}
+    </div>
+  </header>
   {#if sidebar}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="scrim" onclick={toggleSidebar}></div>
     <Sidebar {lists} current={shownList} currentName={listName} {who} onpick={switchList} />
   {/if}
   <div class="main">
-    <header class="bar glass">
-      <button
-        class="icon-button"
-        class:active={sidebar}
-        onclick={toggleSidebar}
-        title={t('listsKey')}
-        aria-label={t('lists')}
-        aria-expanded={sidebar}
-      >
-        <Icon name="sidebar" />
-      </button>
-      <h1 class="list">
-        <span class="dot" style:--dot={currentList?.color}></span>
-        <span class="name">{listName}</span>
-      </h1>
-      {#if view !== null && !synced}<span class="sync">{t('syncing')}</span>{/if}
-      {#if readOnly}
-        <span class="read-only" title={t('readOnly')}>
-          <Icon name="lock" /><span>{t('readOnly')}</span>
-        </span>
-      {/if}
-      <span class="grow"></span>
-      <label class="filter">
-        <Icon name="search" />
-        <input
-          bind:this={filterInput}
-          bind:value={filter}
-          type="search"
-          placeholder={t(roomy ? 'filterKey' : 'filter')}
-          aria-label={t('filter')}
-        />
-      </label>
-      <div class="menu-anchor">
-        <button
-          class="icon-button"
-          onclick={() => (menu = !menu)}
-          title={t('menu')}
-          aria-label={t('menu')}
-          aria-haspopup="menu"
-          aria-expanded={menu}
-        >
-          <Icon name="more" />
-        </button>
-        {#if menu}
-          <div class="menu glass" role="menu">
-            <button
-              role="menuitemcheckbox"
-              aria-checked={showDone}
-              onclick={() => pick(toggleDone)}
-            >
-              {@render entry('eye', t(showDone ? 'hideCompleted' : 'showCompleted'), 'd')}
-            </button>
-            <button role="menuitem" onclick={() => pick(reloadSaying)}>
-              {@render entry('reload', t('reload'), 'r')}
-            </button>
-            <button role="menuitem" onclick={() => pick(() => (theme = toggleTheme()))}>
-              {@render entry(
-                theme === 'dark' ? 'sun' : 'moon',
-                t(theme === 'dark' ? 'light' : 'dark'),
-                't',
-              )}
-            </button>
-            <button role="menuitem" onclick={() => pick(language.toggle)}>
-              {@render entry('globe', t('language'))}
-            </button>
-            <button role="menuitem" onclick={() => pick(() => (help = true))}>
-              {@render entry('keyboard', t('shortcuts'), '?')}
-            </button>
-            {#if !session.fixed}
-              <hr />
-              <div class="who">{who}</div>
-              <button role="menuitem" class="danger" onclick={() => pick(() => void signOut())}>
-                {@render entry('exit', t('signOut'))}
-              </button>
-            {/if}
-          </div>
-        {/if}
-      </div>
-    </header>
-
     <!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->
     <main
       class="board"

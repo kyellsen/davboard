@@ -2,7 +2,6 @@
   import type { TaskList } from './api';
   import { t } from './i18n.svelte';
   import Icon from './Icon.svelte';
-  import Logo from './Logo.svelte';
 
   // The account's task lists, one click apart. The list that is shown is
   // marked; the others open at once on their last picture.
@@ -24,7 +23,6 @@
 </script>
 
 <aside class="sidebar glass" aria-label={t('lists')}>
-  <div class="brand"><Logo /> davboard</div>
   <h2>{t('lists')}</h2>
   <nav>
     {#each shown as list (list.href)}
@@ -54,23 +52,9 @@
     gap: 0.2rem;
     width: var(--sidebar-width);
     margin: var(--edge) 0 var(--edge) var(--edge);
-    padding: 0.9rem 0.6rem 0.7rem;
+    padding: 0.6rem 0.6rem 0.7rem;
     border-radius: var(--radius-pane);
     background: var(--glass-strong);
-  }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    padding: 0 0.55rem 0.7rem;
-    font-size: 1.1rem;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-  }
-  .brand :global(svg) {
-    width: 1.5rem;
-    height: 1.5rem;
-    color: var(--accent);
   }
   h2 {
     margin: 0;
