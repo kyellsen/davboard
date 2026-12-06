@@ -80,6 +80,8 @@
 
   /** Esc was pressed: the blur that follows keeps nothing. */
   let dropped = false;
+  /** Enter was pressed: the blur that follows saves. */
+  let saving = false;
 
   /** Takes the focus, puts the caret at the end and grows with the text. */
   function field(node: HTMLTextAreaElement) {
@@ -99,7 +101,9 @@
     if (event.key === 'Enter') {
       // A title is one line; Enter keeps it.
       event.preventDefault();
+      saving = true;
       event.currentTarget.blur();
+      saving = false;
     } else if (event.key === 'Escape') {
       dropped = true;
       oncancel();
@@ -107,7 +111,9 @@
   }
 
   function blur(event: FocusEvent & { currentTarget: HTMLTextAreaElement }) {
-    if (dropped) return;
+    // A title kept after a lost race is saved by Enter alone: leaving the
+    // field leaves it open, with its text.
+    if (dropped || (kept !== null && !saving)) return;
     const title = event.currentTarget.value.replace(/\s+/g, ' ').trim();
     if (title && title !== card.title) onsave(title);
     else oncancel();

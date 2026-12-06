@@ -374,6 +374,23 @@ def test_a_title_that_lost_a_race_stays_typed_and_is_saved_again_knowingly(
     expect(title).to_be_focused()
     assert board.caldav.request("GET", href) == foreign
 
+    # Leaving the field saves nothing and closes nothing: only Enter saves.
+    writes: list[str] = []
+    page.on(
+        "request",
+        lambda request: writes.append(request.method) if request.method == "PATCH" else None,
+    )
+    said.click()
+    card(page, "Kettensäge zur Wartung").get_by_text("Kettensäge zur Wartung").click()
+    expect(title).not_to_be_focused()
+    # Time for a write to be sent, if one were.
+    page.wait_for_timeout(500)
+    assert writes == []
+    assert board.caldav.request("GET", href) == foreign
+    expect(title).to_have_value("Seilprüfung dokumentieren und ablegen")
+    expect(said).to_be_visible()
+
+    title.click()
     with answered(page, "PATCH", "/tasks"):
         page.keyboard.press("Enter")
 

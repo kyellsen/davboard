@@ -171,7 +171,10 @@ that the task changed elsewhere and what it reads now; the card's dialog
 stays open with the changes laid over the new version and the new values of
 those fields named. Enter or Save writes against the new ETag, and only what
 still differs from the new version — a field the other device changed and
-the user did not stays the other device's. Esc drops it. Where something
+the user did not stays the other device's. Esc drops it. Nothing else
+saves it: leaving the kept title field, which saves a title typed without a
+conflict, leaves it open with its text, and until Enter or Esc a click on a
+card or a key of the board does nothing. Where something
 else has been opened meanwhile, or the task is gone, the page says it in a
 toast as before. **Why:** a lost race used to cost the text, and typing it
 again was the user's only way back; a save that is a second, deliberate

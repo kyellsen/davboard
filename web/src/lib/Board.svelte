@@ -805,8 +805,17 @@
     keptTitle = null;
   }
 
+  /** Closes the title field kept after a lost race, and drops what it held. */
+  function dropKeptTitle() {
+    typing = null;
+    keptTitle = null;
+    refocus();
+  }
+
   /** A click on a card types in it; on its date and tags it opens the details. */
   function cardClick(event: MouseEvent, card: Card) {
+    // A title kept after a lost race stays open until Enter or Esc.
+    if (keptTitle !== null) return;
     const target = event.target as HTMLElement;
     // A link on the card is followed, and nothing else happens.
     if (target.closest('button, textarea, a')) return;
@@ -1036,6 +1045,12 @@
     const target = event.target as HTMLElement;
     // The title being typed has its own keys (CardView).
     if (target.closest('.title-edit')) return;
+    // A title kept after a lost race waits for Enter in its field or Esc;
+    // nothing else on the board moves under it.
+    if (keptTitle !== null && !target.closest('input, textarea, select')) {
+      if (event.key === 'Escape') dropKeptTitle();
+      return;
+    }
     if (target.closest('input, textarea, select')) {
       if (event.key === 'Escape' && target === filterInput) {
         filter = '';

@@ -66,7 +66,8 @@ was set, and 0.3.0 is still being added to. What is open is in
   title stays in its field and the card's dialog stays open, beside the
   sentence that the task changed and what it holds now. Enter or Save then
   writes it over the new version, only the fields that were changed; Esc
-  drops it. It used to be gone with the reload.
+  drops it, and a click elsewhere does neither. It used to be gone with the
+  reload.
 - A repeating task is no longer ended by completing it on the board:
   completing one is refused, with the sentence that the tasks app does it
   and moves the task to its next date. The card carries a mark, `cards`
