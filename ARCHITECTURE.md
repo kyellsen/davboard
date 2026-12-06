@@ -206,7 +206,10 @@ the application menu.
 **Checked, 2026-12-05:** against KWallet's Secret Service on this machine a
 throwaway entry was stored, read back by a second process and deleted
 (`tests/keyring.rs`, run by hand); with the session bus pointed nowhere the
-same code reports the keyring as unreachable instead of failing later.
+same code reports the keyring as unreachable instead of failing later, which
+that file now checks on every run. A test gives the binary an app password
+as a canary and looks for it in every file it wrote, its output, every
+answer and error and its arguments (`tests/login.rs`).
 
 `DAVBOARD_URL`, `_USER`, `_PASS` and `_LIST` in the environment give an
 account whole and bypass both file and keyring: that is the demo and the

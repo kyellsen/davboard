@@ -73,10 +73,24 @@ pub struct App {
     /// account or the list changes.
     board: Mutex<Option<Board>>,
     pending: Lock<Pending>,
+    /// How long a Nextcloud login may take, and how often it is asked after.
+    login_timing: (Duration, Duration),
 }
 
 impl App {
     pub fn new(session: Arc<Session>, token: String, port: u16) -> Result<Arc<App>, String> {
+        App::with_login_timing(session, token, port, LOGIN_WINDOW, LOGIN_POLL)
+    }
+
+    /// An app that gives a Nextcloud login `window` and asks every `poll`:
+    /// the tests' way to see a login run out without waiting twenty minutes.
+    pub fn with_login_timing(
+        session: Arc<Session>,
+        token: String,
+        port: u16,
+        window: Duration,
+        poll: Duration,
+    ) -> Result<Arc<App>, String> {
         Ok(Arc::new(App {
             session,
             token,
@@ -84,6 +98,7 @@ impl App {
             http: net::client()?,
             board: Mutex::new(None),
             pending: Lock::new(Pending::default()),
+            login_timing: (window, poll),
         }))
     }
 
@@ -321,9 +336,10 @@ async fn login_nextcloud(State(app): State<Arc<App>>, Json(body): Json<Nextcloud
 /// Waits for the user to finish the login in the browser, then stores it.
 async fn watch(app: Arc<App>, flow: Flow, device: String, number: u64) {
     let started = Instant::now();
+    let (window, every) = app.login_timing;
     let mut failures = 0;
     let problem = loop {
-        tokio::time::sleep(LOGIN_POLL).await;
+        tokio::time::sleep(every).await;
         if app.pending().number != number {
             return; // cancelled, or a newer login took over
         }
@@ -334,7 +350,7 @@ async fn watch(app: Arc<App>, flow: Flow, device: String, number: u64) {
                     .err()
                     .map(|e| e.to_string());
             }
-            Ok(None) if started.elapsed() > LOGIN_WINDOW => {
+            Ok(None) if started.elapsed() > window => {
                 break Some("The login was not finished within 20 minutes. Start it again.".into());
             }
             Ok(None) => failures = 0,

@@ -1,6 +1,5 @@
-//! The board against a real CalDAV server: Radicale, started for each test by
-//! the repository's own harness (`python -m davboard serve`, from the venv
-//! `just setup` builds) on a loopback port over a temporary directory.
+//! The board against a real CalDAV server: Radicale, started for each test
+//! (`support::Radicale`).
 //!
 //! What these prove that the unit tests cannot: that a write reaches the
 //! server with `If-Match`, that a change made elsewhere is refused, and that
@@ -13,10 +12,10 @@
 //! have a resolution of one second. It can also let another client change a
 //! task just before the board's write of it arrives.
 
+mod support;
+
 use std::{
-    io::{BufRead, BufReader},
-    path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -28,6 +27,7 @@ use axum::{
     response::Response,
 };
 use http_body_util::BodyExt;
+use support::Radicale;
 
 use davboard::{
     board::{Board, BoardError, Card, NewCard, View},
@@ -37,10 +37,10 @@ use davboard::{
     task::Changes,
 };
 
-/// A Radicale with one empty task list; it stops when this is dropped.
+/// A Radicale with one empty task list, and a settings directory for the
+/// board; both go when this is dropped.
 struct Server {
-    child: Child,
-    stdin: Option<ChildStdin>,
+    _radicale: Radicale,
     url: String,
     list: String,
     settings: PathBuf,
@@ -48,35 +48,12 @@ struct Server {
 
 impl Server {
     fn start() -> Server {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let python = root.join(".venv/bin/python");
-        assert!(python.exists(), "no .venv — run `just setup` first");
-        let mut child = Command::new(python)
-            .args(["-m", "davboard", "serve"])
-            .current_dir(&root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("the test server starts");
-        let mut ready = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut ready)
-            .unwrap();
-        let mut words = ready.split_whitespace();
-        assert_eq!(
-            words.next(),
-            Some("READY"),
-            "the test server said: {ready:?}"
-        );
-        let url = words.next().unwrap().to_owned();
-        let list = words.next().unwrap().to_owned();
+        let radicale = Radicale::start();
         let settings = std::env::temp_dir().join(format!("davboard-test-{}", uuid::Uuid::new_v4()));
         Server {
-            stdin: child.stdin.take(),
-            child,
-            url,
-            list,
+            url: radicale.url.clone(),
+            list: radicale.list.clone(),
+            _radicale: radicale,
             settings,
         }
     }
@@ -241,10 +218,6 @@ async fn forward(State(proxy): State<Proxy>, request: Request) -> Response {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        // The harness stops Radicale and removes its directory when its
-        // standard input closes.
-        drop(self.stdin.take());
-        let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.settings);
     }
 }

@@ -130,7 +130,7 @@ into `scripts/project_checks.py`, its CI runner setup into `scripts/ci-setup.sh`
 | Path | Purpose |
 |---|---|
 | `crates/davboard/src/` | The app; each module opens with what it is for |
-| `crates/davboard/tests/` | Rust integration tests: against Radicale, against a stand-in for the Nextcloud login, and (by hand) the real keyring |
+| `crates/davboard/tests/` | Rust integration tests: against Radicale (`support/`), through a proxy that counts writes, against a stand-in for the Nextcloud login, the built binary with a canary password, and (by hand) the real keyring |
 | `web/src/` | The page: `App.svelte` (which view), `tokens.css`, and under `lib/` the views (`Board`, `Sidebar`, `Setup`), the texts, the icons and pure helpers with their vitest tests |
 | `skills/davboard/` | The agent skill: when to use the command, and how |
 | `scripts/launch.sh`, `packaging/` | What the `davboard` command and the desktop launcher start; the icon |
