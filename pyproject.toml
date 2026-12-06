@@ -41,6 +41,10 @@ dev = [
     # The CalDAV server the integration and system tests and `just demo` start
     # for themselves, on a loopback port over a temporary directory.
     "radicale>=3.5",
+    # The browser the system tier drives the page in (tests/system/test_page.py).
+    # Its Chromium is no package: `just test-system` and scripts/ci-setup.sh
+    # fetch it.
+    "playwright>=1.65.3",
 ]
 
 [tool.uv]

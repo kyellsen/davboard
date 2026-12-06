@@ -11,3 +11,9 @@ pnpm --dir web exec vite build --logLevel warn
 # (scripts/project_checks.py, deny.toml). One release, like the other pins;
 # built once and kept by the workflow's Rust cache, which holds ~/.cargo/bin.
 command -v cargo-deny >/dev/null || cargo install --locked cargo-deny@0.22.3
+
+# The browser tests/system/test_page.py drives the page in, with the system
+# libraries it needs on the runner (sudo, apt). Locally `just test-system`
+# installs the browser alone (local.just, `test-system-local`). This builds
+# the venv, which the workflow's next step then finds in place.
+uv run --locked playwright install --with-deps chromium
