@@ -396,6 +396,23 @@ def test_a_list_is_given_a_colour_and_one_it_may_only_read_is_not(cli: Cli) -> N
     assert colours == {testserver.LIST_PATH: "#2e8540", shared: "#8a6d3b"}
 
 
+def test_a_list_is_given_a_colour_when_no_list_is_chosen(caldav: testserver.Server) -> None:
+    """It went through the chosen list and failed with `setup` when there was none."""
+    environment = {k: v for k, v in caldav.environment().items() if k != "DAVBOARD_LIST"}
+    unchosen = Cli(environment=environment, caldav=caldav)
+    code, failure = unchosen.run("cards")
+    assert (code, failure["error"]) == (3, "setup")
+
+    answer = unchosen.ok("lists", "color", "Tasks", "#9c50c4")
+
+    assert (answer["href"], answer["color"], answer["chosen"]) == (
+        testserver.LIST_PATH,
+        "#9c50c4",
+        False,
+    )
+    assert [listed["color"] for listed in unchosen.ok("lists")] == ["#9c50c4"]
+
+
 def test_each_kind_of_failure_has_its_exit_code(cli: Cli) -> None:
     card = cli.ok("cards", "--no-column")["cards"][0]
 

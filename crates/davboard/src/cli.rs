@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use crate::{
     account::Account,
-    board::{Board, BoardError, Card, NewCard, View},
+    board::{self, Board, BoardError, Card, NewCard, View},
     dav::List,
     event::NewEvent,
     login, net,
@@ -567,9 +567,10 @@ fn named<'a>(lists: &'a [List], wanted: &str) -> Result<&'a List, Failure> {
 async fn colour(session: &Arc<Session>, wanted: &str, colour: &str) -> Done {
     let (_, lists) = setup::lists(session).await?;
     let list = named(&lists, wanted)?;
+    // The list is named: no list needs to be chosen.
     let held = session.clone();
-    let board = blocking(move || held.board()).await?;
-    board.set_colour(list, colour).await?;
+    let (_, dav) = blocking(move || held.dav()).await?;
+    board::set_colour(&dav, list, colour).await?;
     let (account, lists) = setup::lists(session).await?;
     lists
         .iter()

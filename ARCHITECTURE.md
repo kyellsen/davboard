@@ -147,7 +147,7 @@ real server and compares every foreign line before and after.
 `If-None-Match` — and hands the calendar data through as text.
 
 **A list's colour is the one line of a list the board writes** (decided
-2026-12-06, `Board::set_colour`): Apple's `calendar-color`, as `#rrggbb`, in
+2026-12-06, `board::set_colour`): Apple's `calendar-color`, as `#rrggbb`, in
 one `PROPPATCH` of that property alone, and only when the user picks a
 colour — on the page from the ten of `tokens.css`, on the command line
 any. The board keeps nothing about it; the colour is read back through the

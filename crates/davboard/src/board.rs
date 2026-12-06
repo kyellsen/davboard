@@ -480,25 +480,9 @@ impl Board {
 
     // ── The colour of a list: a property every client shares ───────────
 
-    /// Writes the colour of a task list of the account, `#rrggbb`, as the
-    /// overview of the lists found it (`setup::lists`): a property of the
-    /// list on the server, not of a task, and nothing the board keeps. A
-    /// list the overview says the account may only read is refused before
-    /// any request. The caller reads the overview again to show the colour
-    /// the server holds now.
+    /// Writes the colour of a task list of the account (`set_colour`).
     pub async fn set_colour(&self, list: &List, colour: &str) -> Result<()> {
-        let colour = colour.trim();
-        let hex = colour.strip_prefix('#').unwrap_or_default();
-        if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(BoardError::Invalid(format!(
-                "a colour is written #rrggbb, not “{colour}”"
-            )));
-        }
-        if list.read_only {
-            return Err(BoardError::ReadOnly);
-        }
-        let colour = format!("#{}", hex.to_ascii_lowercase());
-        Ok(self.dav.set_colour(&list.href, &colour).await?)
+        set_colour(&self.dav, list, colour).await
     }
 
     // ── Contacts: read from the account's address books ────────────────
@@ -955,4 +939,25 @@ fn follow_title(item: &mut Item, layout: &Layout, now: &str) -> Result<bool> {
         ..Changes::default()
     };
     Ok(task::apply(item, &changes, now)?)
+}
+
+/// Writes the colour of a task list of the account, `#rrggbb`, as the
+/// overview of the lists found it (`setup::lists`): a property of the list on
+/// the server, not of a task, and nothing the board keeps. A list the overview
+/// says the account may only read is refused before any request. The caller
+/// reads the overview again to show the colour the server holds now. It needs
+/// no chosen list, only the account's client: the list is named.
+pub async fn set_colour(dav: &Dav, list: &List, colour: &str) -> Result<()> {
+    let colour = colour.trim();
+    let hex = colour.strip_prefix('#').unwrap_or_default();
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(BoardError::Invalid(format!(
+            "a colour is written #rrggbb, not “{colour}”"
+        )));
+    }
+    if list.read_only {
+        return Err(BoardError::ReadOnly);
+    }
+    let colour = format!("#{}", hex.to_ascii_lowercase());
+    Ok(dav.set_colour(&list.href, &colour).await?)
 }
