@@ -165,6 +165,8 @@ struct Seen {
     /// Before the first PUT to this path passes, another client stores this
     /// calendar object there.
     meddle: Option<(String, String)>,
+    /// A PUT to this path is answered with 403 and does not pass.
+    forbidden: Option<String>,
 }
 
 /// A proxy in front of a `Server`, on a loopback port of its own.
@@ -248,6 +250,10 @@ impl Proxy {
         self.seen.lock().unwrap().meddle = Some((href.to_owned(), data));
     }
 
+    fn forbid(&self, href: &str) {
+        self.seen.lock().unwrap().forbidden = Some(href.to_owned());
+    }
+
     async fn send(&self, request: http::Request<String>) -> Response {
         let answer = self.http.request(request).await.unwrap();
         let (parts, body) = answer.into_parts();
@@ -284,6 +290,11 @@ async fn forward(
         let meddle = {
             let mut seen = proxy.seen.lock().unwrap();
             seen.puts.push(path.clone());
+            if seen.forbidden.as_deref() == Some(path.as_str()) {
+                let mut forbidden = Response::new(Body::from("Forbidden"));
+                *forbidden.status_mut() = http::StatusCode::FORBIDDEN;
+                return forbidden;
+            }
             seen.meddle
                 .take_if(|(href, _)| *href == path)
                 .map(|(_, data)| data)
@@ -1879,6 +1890,80 @@ async fn the_overview_tells_an_account_what_it_may_now_do_on_its_list() {
     assert!(board.load().await.unwrap().read_only);
     let refused = board.create(NewCard::default()).await;
     assert!(matches!(refused, Err(BoardError::ReadOnly)), "{refused:?}");
+}
+
+#[tokio::test]
+async fn a_mirroring_write_the_server_refuses_does_not_fail_the_load() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    // Two titles name a column their tags do not: a load mirrors them.
+    server
+        .shared(&[
+            ("a", "SUMMARY:ANGEBOT Müller\nCATEGORIES:ANFRAGE"),
+            ("b", "SUMMARY:TERMIN Lorenzen"),
+            ("c", "SUMMARY:ANFRAGE Petersen\nCATEGORIES:ANFRAGE"),
+        ])
+        .await;
+    drop(server.board(&COLUMNS));
+    let mut board = proxy.board_on_shared(&server);
+
+    let view = board
+        .load()
+        .await
+        .expect("a refused mirroring write does not stop the load");
+
+    // The tasks stand as the server holds them, and the columns follow the
+    // titles all the same.
+    assert_eq!(view.cards.len(), 3);
+    let offer = card(&view, "ANGEBOT Müller");
+    assert_eq!(offer.task.tags, ["ANFRAGE"]);
+    assert_eq!(offer.column.as_deref(), Some("ANGEBOT"));
+    // One sentence for the load, not one per task.
+    assert_eq!(
+        view.problems,
+        ["2 tasks could not be brought in line with their titles: \
+          the server did not allow the change"]
+    );
+    assert_eq!(proxy.puts().len(), 2);
+
+    // Under the tags rule nothing is mirrored, and the sentence goes.
+    let view = board.set_stage_rule(Rule::Tags).unwrap();
+    assert_eq!(view.problems.len(), 1);
+    let view = board.load().await.unwrap();
+    assert_eq!(view.problems, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn one_refused_mirroring_write_leaves_the_others_to_go_through() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    let stuck = server
+        .put("stuck", "SUMMARY:ANGEBOT Thomsen\nCATEGORIES:ANFRAGE")
+        .await;
+    let calm = server
+        .put("calm", "SUMMARY:TERMIN Lorenzen\nCATEGORIES:ANFRAGE")
+        .await;
+    drop(server.board(&COLUMNS));
+    proxy.forbid(&stuck);
+    let mut board = proxy.board(&server);
+
+    let view = board.load().await.expect("the load goes on");
+
+    assert_eq!(card(&view, "TERMIN Lorenzen").task.tags, ["TERMIN"]);
+    assert!(server.held(&[&calm]).await[0].contains("CATEGORIES:TERMIN"));
+    assert_eq!(card(&view, "ANGEBOT Thomsen").task.tags, ["ANFRAGE"]);
+    assert_eq!(
+        view.problems,
+        ["1 task could not be brought in line with its title: \
+          the server did not allow the change"]
+    );
+
+    // Once the server takes the write, the next load mirrors it and says
+    // nothing.
+    proxy.seen.lock().unwrap().forbidden = None;
+    let view = board.load().await.unwrap();
+    assert_eq!(card(&view, "ANGEBOT Thomsen").task.tags, ["ANGEBOT"]);
+    assert_eq!(view.problems, Vec::<String>::new());
 }
 
 #[tokio::test]

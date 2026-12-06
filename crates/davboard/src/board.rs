@@ -72,7 +72,8 @@ pub struct View {
     /// The account may read this list and not write it: no task on it is
     /// changed, here or by a load.
     pub read_only: bool,
-    /// What could not be read beside the tasks, in sentences for the user.
+    /// What could not be read beside the tasks, and what a load could not
+    /// write, in sentences for the user.
     pub problems: Vec<String>,
 }
 
@@ -185,8 +186,9 @@ pub struct Board {
     books: Option<Vec<Book>>,
     /// The server says the account may only read this list.
     read_only: bool,
-    /// Why the contacts, and why the appointments, could not be read.
-    unread: [Option<String>; 2],
+    /// Why the contacts, and why the appointments, could not be read; and
+    /// why a load could not bring tasks in line with their titles.
+    unread: [Option<String>; 3],
 }
 
 impl Board {
@@ -201,7 +203,7 @@ impl Board {
             calendar: None,
             books: None,
             read_only: false,
-            unread: [None, None],
+            unread: [None, None, None],
         }
     }
 
@@ -741,10 +743,16 @@ impl Board {
     /// the meantime is left for the next load. Under the `tags` rule there
     /// is no title to follow, and nothing is read for it; on a list the
     /// account may only read, nothing is written.
+    ///
+    /// A write the server refuses does not fail the load: the task is shown
+    /// as the server holds it, and the view says once how many were left.
+    /// A server that cannot be reached still fails it.
     async fn follow_titles(&mut self, layout: &Layout) -> Result<()> {
+        self.unread[2] = None;
         if layout.rule == Rule::Tags || self.read_only {
             return Ok(());
         }
+        let mut refused: Option<(usize, DavError)> = None;
         let now = task::now();
         let hrefs: Vec<String> = self.items.keys().cloned().collect();
         for href in hrefs {
@@ -760,9 +768,25 @@ impl Board {
             }
             match self.write(&href, &item).await {
                 Ok(()) | Err(DavError::Conflict) => {}
+                Err(error @ DavError::Refused(..)) => {
+                    refused.get_or_insert((0, error)).0 += 1;
+                }
                 Err(error) => return Err(error.into()),
             }
         }
+        self.unread[2] = refused.map(|(count, error)| {
+            let (tasks, titles) = match count {
+                1 => ("task", "its title"),
+                _ => ("tasks", "their titles"),
+            };
+            let why = match error {
+                DavError::Refused(StatusCode::FORBIDDEN, _) => {
+                    "the server did not allow the change".to_owned()
+                }
+                other => other.to_string(),
+            };
+            format!("{count} {tasks} could not be brought in line with {titles}: {why}")
+        });
         Ok(())
     }
 

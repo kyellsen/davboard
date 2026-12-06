@@ -84,7 +84,7 @@ export type View = {
    * changed. A picture kept by an older version does not say.
    */
   read_only?: boolean;
-  /** What could not be read beside the tasks, in sentences. */
+  /** What could not be read beside the tasks, and what a load could not write, in sentences. */
   problems: string[];
 };
 

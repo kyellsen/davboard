@@ -142,6 +142,17 @@ The rules are in `stage.rs` and, for the user, in the README. The reasons:
   in and takes every other column's tag out, so a client that filters by tag
   sees the task move. These are the only writes a load makes. A completed
   task is not touched.
+- **A load never fails because one of these writes did** (decided
+  2026-12-06). A task that changed elsewhere in the meantime is left for
+  the next load, silently. A write the server refuses — 403 where the
+  account may not write and the server reported no privileges (§12), 507
+  where the space is used up — leaves the task shown as the server holds
+  it, and the view's `problems` say once per load how many tasks could not
+  be brought in line and why. A server that cannot be reached, or that
+  refuses the sign-in, still fails the load: then the list itself cannot be
+  read. **Why:** mirroring is a courtesy to other clients, and the list was
+  read before it starts; one refused courtesy used to make the whole list
+  unreadable.
 - **A column's tag leaves a task only when the task changes its stage**
   (decided 2026-12-06): by a drag, or by a retyped first word, which a load
   sees as a keyword the tags do not name yet. Tags that name the title's

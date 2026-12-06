@@ -70,8 +70,10 @@ order, completed ones after the open ones.
 Beside `cards`, the answer carries `people` — the linked contacts as the
 address book has them now: `name`, `org`, `phones`, `emails`, `addresses`,
 `urls` —, `events` — the appointments by the card's `uid`, the earliest
-first —, `calendar`, `stage_rule` and `problems`: sentences about what could not be read
-beside the tasks. Report a problem; the cards are complete all the same.
+first —, `calendar`, `stage_rule` and `problems`: sentences about what could
+not be read beside the tasks, or about tasks whose tags the server did not
+let the board bring in line with their titles. Report a problem; the cards
+are complete all the same.
 
 `davboard lists` shows the account's task lists (`href`, `name`, `color`,
 `chosen`, `read_only`). Every list has its own columns; `davboard use <name>`

@@ -52,6 +52,10 @@ was set, and 0.3.0 is still being added to. What is open is in
   403.
 - A change the server answers with 403 says "The server did not allow the
   change." (`denied`) instead of an unexplained server error.
+- A list still loads when the server refuses a write that brings a task's
+  tags in line with its title: the task is shown as it stands, and one
+  sentence says how many were left and why. One such refusal used to make
+  the whole list unreadable.
 - A card dropped anywhere on a lane lands in that lane; on an empty column it
   used to fall back into its old one.
 - Making a column out of a tag in use no longer takes that tag from cards in
