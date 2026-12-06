@@ -758,7 +758,8 @@ impl Board {
             let Ok(mut item) = Item::parse(&self.items[&href].data) else {
                 continue;
             };
-            // Not a completed task, and not one the board does not change.
+            // Not a completed or cancelled task, and not one the board does
+            // not change.
             if Task::read(&item).completed
                 || item.has_changed_dates()
                 || !follow_title(&mut item, layout, &now)?

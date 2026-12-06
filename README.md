@@ -84,7 +84,8 @@ it, and light and dark with it.
   or last changed first (the ⇅ in its header). Dragging arranges a column
   that is sorted by hand; the choice is kept in this browser.
 - **Completed tasks stand below the open ones**, folded into "Completed (n)"
-  at the foot of their column.
+  at the foot of their column. A task cancelled in another app stands with
+  them, and reopens the same way.
 - **A repeating task carries a ↻ mark** and is completed in your tasks app,
   which moves it to its next date — completed on the board it would end
   altogether, so the board refuses. It is edited and moved like any other

@@ -37,7 +37,12 @@ pub struct Task {
     /// `YYYY-MM-DD` for a day, `…THH:MM:SSZ` for an instant, `…THH:MM:SS`
     /// for a wall-clock time without a zone the machine knows.
     pub due: Option<String>,
+    /// The task is closed: completed, or cancelled. Either way it stands
+    /// with the completed ones, a load writes nothing to it, and reopening
+    /// makes it open.
     pub completed: bool,
+    /// It was closed as cancelled (`STATUS:CANCELLED`), not completed.
+    pub cancelled: bool,
     /// The task repeats: it carries a rule or dates of its own for that, or
     /// single dates of it were changed. The board shows its series and
     /// never completes it (`BoardError::Repeating`).
@@ -97,6 +102,7 @@ impl Task {
                 tags
             });
         let status = item.first("STATUS").map(|(_, value)| value);
+        let cancelled = status.as_deref() == Some("CANCELLED");
         Task {
             uid: text("UID"),
             title: text("SUMMARY"),
@@ -104,7 +110,10 @@ impl Task {
             due: item
                 .first("DUE")
                 .and_then(|(params, value)| read_due(&params, &value)),
-            completed: status.as_deref() == Some("COMPLETED") || item.first("COMPLETED").is_some(),
+            completed: cancelled
+                || status.as_deref() == Some("COMPLETED")
+                || item.first("COMPLETED").is_some(),
+            cancelled,
             repeats: item.repeats(),
             tags,
             contacts: item
@@ -445,6 +454,30 @@ mod tests {
         assert_eq!(item.first("STATUS").unwrap().1, "NEEDS-ACTION");
         assert_eq!(item.first("COMPLETED"), None);
         assert_eq!(item.first("PERCENT-COMPLETE"), None);
+    }
+
+    #[test]
+    fn a_cancelled_task_is_closed_and_reopens_like_a_completed_one() {
+        let mut item = todo("UID:1\nSUMMARY:Linde fällen\nSTATUS:CANCELLED");
+        let task = Task::read(&item);
+        assert!(task.completed && task.cancelled);
+        assert!(!Task::read(&todo("UID:1\nSTATUS:COMPLETED")).cancelled);
+        assert!(!Task::read(&todo("UID:1\nSTATUS:NEEDS-ACTION")).completed);
+
+        // Completing it changes nothing: it is closed already.
+        let done = Changes {
+            completed: Some(true),
+            ..Changes::default()
+        };
+        assert_eq!(apply(&mut item, &done, NOW), Ok(false));
+        let reopen = Changes {
+            completed: Some(false),
+            ..Changes::default()
+        };
+        assert_eq!(apply(&mut item, &reopen, NOW), Ok(true));
+        assert_eq!(item.first("STATUS").unwrap().1, "NEEDS-ACTION");
+        let task = Task::read(&item);
+        assert!(!task.completed && !task.cancelled);
     }
 
     #[test]

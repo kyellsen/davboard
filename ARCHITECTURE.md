@@ -150,7 +150,8 @@ The rules are in `stage.rs` and, for the user, in the README. The reasons:
   tags of an open task do not name its title's keyword yet, it puts that tag
   in and takes every other column's tag out, so a client that filters by tag
   sees the task move. These are the only writes a load makes. A completed
-  task is not touched.
+  task is not touched, and neither is a cancelled one (`STATUS:CANCELLED`):
+  both are closed, stand with the completed cards, and reopen alike.
 - **A load never fails because one of these writes did** (decided
   2026-12-06). A task that changed elsewhere in the meantime is left for
   the next load, silently. A write the server refuses — 403 where the

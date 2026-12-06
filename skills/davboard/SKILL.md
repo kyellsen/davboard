@@ -60,7 +60,9 @@ davboard stage-rule               # where this list reads a card's column from: 
 ```
 
 A card: `uid` (its id for every other command), `title`, `note`, `due`
-(`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`, or null), `completed`, `repeats`
+(`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`, or null), `completed` (true for
+a closed task: completed, or cancelled in another app), `cancelled` (true
+where it was cancelled; `reopen` opens it like a completed one), `repeats`
 (true for a repeating task, see "Repeating tasks"), `tags`,
 `contacts` (`name`, `href`), `column` (null: no column), `keyword` (the
 column's name in capitals that the title starts with, which the board shows

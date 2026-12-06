@@ -73,6 +73,10 @@ was set, and 0.3.0 is still being added to. What is open is in
   into its tags on every load, lose every other column's tag and stand in
   "No column"; now the tags decide and nothing is written. Such a word is
   still offered as a new column. Tags written before stay.
+- A task cancelled in another app (`STATUS:CANCELLED`) stands with the
+  completed ones instead of among the open cards, a load no longer brings
+  its tags in line with its title, and reopening it works as for a
+  completed one. `cards` says `"completed": true, "cancelled": true`.
 
 ## 0.2.0 — 2026-12-05
 

@@ -49,7 +49,10 @@ export type Card = {
   note: string;
   /** `YYYY-MM-DD`, `…THH:MM:SSZ`, or `…THH:MM:SS` without a zone. */
   due: string | null;
+  /** Closed: completed, or cancelled — either way it stands with the completed cards. */
   completed: boolean;
+  /** Closed as cancelled (`STATUS:CANCELLED`), not completed. */
+  cancelled: boolean;
   /** The task repeats; the board shows its series and does not complete it. */
   repeats: boolean;
   tags: string[];

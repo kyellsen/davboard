@@ -789,6 +789,55 @@ async fn a_card_is_created_completed_and_deleted_on_the_server() {
 }
 
 #[tokio::test]
+async fn a_cancelled_task_stands_with_the_completed_ones_and_a_load_leaves_it() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    // Its title names a column its tags do not: an open task would be
+    // mirrored on load.
+    let cancelled = server
+        .put(
+            "a",
+            "SUMMARY:ANGEBOT Hansen Linde\nCATEGORIES:ANFRAGE\nSTATUS:CANCELLED\n\
+             X-APPLE-SORT-ORDER:1",
+        )
+        .await;
+    server
+        .put(
+            "b",
+            "SUMMARY:ANGEBOT Thomsen\nCATEGORIES:ANGEBOT\nX-APPLE-SORT-ORDER:2",
+        )
+        .await;
+    let before = server.held(&[&cancelled]).await.remove(0);
+    drop(server.board(&COLUMNS));
+    let mut board = proxy.board(&server);
+
+    let view = board.load().await.unwrap();
+    assert_eq!(proxy.puts(), Vec::<String>::new());
+    assert_eq!(server.held(&[&cancelled]).await.remove(0), before);
+    let shown = card(&view, "ANGEBOT Hansen Linde").clone();
+    assert!(shown.task.completed && shown.task.cancelled);
+    // Below the open card, though it comes first in the manual order; and
+    // never offered as a column's source.
+    assert_eq!(
+        titles(&view, Some("ANGEBOT")),
+        ["ANGEBOT Thomsen", "ANGEBOT Hansen Linde"]
+    );
+    assert!(!view.suggestions.contains(&"ANFRAGE".to_owned()));
+
+    // Reopened, it is an open task like any other.
+    let reopen = Changes {
+        completed: Some(false),
+        ..Changes::default()
+    };
+    let view = board.edit(&shown.href, &shown.etag, &reopen).await.unwrap();
+    let open = card(&view, "ANGEBOT Hansen Linde");
+    assert!(!open.task.completed && !open.task.cancelled);
+    assert_eq!(open.task.tags, ["ANGEBOT"]);
+    let stored = server.held(&[&cancelled]).await.remove(0);
+    assert!(stored.contains("STATUS:NEEDS-ACTION"), "{stored}");
+}
+
+#[tokio::test]
 async fn columns_are_created_reordered_renamed_and_removed() {
     let server = Server::start();
     server

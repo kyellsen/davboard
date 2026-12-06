@@ -629,6 +629,7 @@
             note: '',
             due: null,
             completed: false,
+            cancelled: false,
             repeats: false,
             tags: [],
             contacts: [],
