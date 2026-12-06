@@ -65,8 +65,9 @@ until someone runs them on the real account:
 - **An MCP server** beside the command line, for agents that cannot run a
   shell. A third shell over the same core (ARCHITECTURE.md §2).
 - **An app window** instead of a browser tab, and **installable packages**:
-  Flatpak, macOS, Windows. Today the app is built from its checkout, and its
-  desktop launcher comes from `linux_aurora_dx`.
+  Flatpak, macOS, Windows. Today the app is built from its checkout, and
+  nothing here puts the command on the PATH or an entry in the application
+  menu: both are a launcher the user makes, pointing at `scripts/launch.sh`.
 - **The server's detail texts in German.** The page's own texts are in both
   languages; the reason a rule refused something comes from the binary in
   English, inside a translated sentence. Translating it needs message codes
@@ -93,8 +94,8 @@ until someone runs them on the real account:
   covered by hand only (LOGBOOK.md, 2026-12-05); the API beneath them is
   tested.
 
-Comparing tasks with Lexware quotations and invoices is not on this list: it
-belongs in `baumpflege`.
+Comparing tasks with quotations and invoices is not on this list: it belongs
+to the bookkeeping's own tooling (VISION.md, "What it will not become").
 
 ## See also
 

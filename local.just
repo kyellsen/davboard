@@ -8,8 +8,8 @@
 # The frontend is built into web/dist/, which the binary embeds: a debug build
 # reads it from disk at run time, a release build carries it inside. There is
 # no `install` recipe on purpose: the command `davboard` on the PATH is a
-# catalogue entry in linux_aurora_dx that runs scripts/launch.sh here, so the
-# checkout is the one copy of the app. Signing in needs no recipe either: the
+# launcher that hands over to scripts/launch.sh here, so the checkout is the
+# one copy of the app. Signing in needs no recipe either: the
 # board asks on its first start and keeps the access in the system keyring
 # (ARCHITECTURE.md §7).
 

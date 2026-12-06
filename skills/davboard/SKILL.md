@@ -1,10 +1,10 @@
 ---
 name: davboard
 description: >-
-  Read and change the kanban board on Kyell's CalDAV task list through the
+  Read and change the kanban board on the user's CalDAV task list through the
   `davboard` command: list the cards of a column, add a task, move it to
   another column, edit title, note, due date and tags, complete, reopen or
-  delete it, and change the columns. Use when Kyell asks what is on the
+  delete it, and change the columns. Use when the user asks what is on the
   board or in a column, where a job stands, wants a task, an enquiry, a
   quotation or an appointment added, moved, finished or changed, or asks
   about the task list in the Nextcloud. Trigger on: davboard, board, Board,
@@ -44,9 +44,9 @@ davboard status
 | `stage` | Means | Do |
 |---|---|---|
 | `board` | signed in, a list is chosen | go on |
-| `list` | signed in, no list chosen | `davboard lists`, ask Kyell which one, `davboard use <name>` |
-| `login` | nobody is signed in | ask Kyell to start `davboard` and sign in there — the sign-in opens his browser, an agent cannot do it |
-| `keyring` | the keyring does not answer | say so and stop: it needs Kyell's unlocked desktop session; over ssh there is none |
+| `list` | signed in, no list chosen | `davboard lists`, ask the user which one, `davboard use <name>` |
+| `login` | nobody is signed in | ask the user to start `davboard` and sign in there — the sign-in opens their browser, an agent cannot do it |
+| `keyring` | the keyring does not answer | say so and stop: it needs the user's unlocked desktop session; over ssh there is none |
 
 ## Read
 
@@ -73,7 +73,7 @@ beside the tasks. Report a problem; the cards are complete all the same.
 `davboard lists` shows the account's task lists (`href`, `name`, `color`,
 `chosen`). Every list has its own columns; `davboard use <name>` switches
 which one the commands work on — and the board, at its next start. Do not
-switch it without being asked: it is Kyell's board too.
+switch it without being asked: it is the user's board too.
 
 ## Change
 
@@ -137,9 +137,9 @@ davboard delete <uid>
 ```
 
 This deletes the task on the server, for every device, and there is no
-trash. **Always ask Kyell before deleting**, naming the card's title. To get
-a finished job off the board, `complete` it instead — that is what he
-usually means.
+trash. **Always ask the user before deleting**, naming the card's title. To get
+a finished job off the board, `complete` it instead — that is what is
+usually meant.
 
 Removing or renaming a column changes every card in it; say what will
 happen and ask before that too.

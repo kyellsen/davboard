@@ -47,7 +47,7 @@ Every design decision is subordinate to this.
   bookkeeping, a shop or a CRM is a program of its own, built on the
   command's JSON.
 - **No bookkeeping.** What compares tasks with invoices or quotations belongs
-  in `baumpflege`.
+  to the bookkeeping's own tooling.
 
 ## See also
 

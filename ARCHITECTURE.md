@@ -218,12 +218,11 @@ on the machine it runs on.
   server cannot be reached it says what is left behind and where to remove
   it.
 
-**Why not a file, and why not `secret-session`:** a secret in a file is in
-every backup and readable by every agent on the machine; and the house's
-RAM store for repository credentials asks for the password at a terminal
-every few hours, which is right for a credential that can order or delete
-things across a business and wrong for a board a non-developer opens from
-the application menu.
+**Why not a file, and why not a store in RAM:** a secret in a file is in
+every backup and readable by every agent on the machine; and a store that
+forgets the password after some hours asks for it again at a terminal, which
+is right for a credential that can order or delete things across a business
+and wrong for a board a non-developer opens from the application menu.
 
 **Checked, 2026-12-05:** against KWallet's Secret Service on this machine a
 throwaway entry was stored, read back by a second process and deleted

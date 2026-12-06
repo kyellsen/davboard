@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Start davboard from this checkout: build the release binary when there is
 # none, or when the checkout moved on since it was built, then hand over to
-# it with every argument. The command `davboard` on the PATH and the desktop
-# launcher both end here (linux_aurora_dx, roles/shell_scripts), so the
-# checkout stays the one place the app is built.
+# it with every argument. A command `davboard` on the PATH and a desktop
+# launcher both end here, so the checkout stays the one place the app is
+# built.
 #
 # Everything this script says goes to standard error or a desktop
 # notification: standard output belongs to the binary, whose commands answer
