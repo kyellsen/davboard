@@ -79,6 +79,11 @@ export type View = {
   events: Record<string, Appointment[]>;
   /** The calendar appointments are made in; null until one is picked. */
   calendar: string | null;
+  /**
+   * The account may read this list and not write it: no task on it is
+   * changed. A picture kept by an older version does not say.
+   */
+  read_only?: boolean;
   /** What could not be read beside the tasks, in sentences. */
   problems: string[];
 };
@@ -121,13 +126,18 @@ export type State = {
   left_behind?: string | null;
 };
 
-/** A task list of the account; `color` is `#rrggbb` where the server has one. */
-export type TaskList = { href: string; name: string; color: string | null };
+/**
+ * A task list of the account; `color` is `#rrggbb` where the server has one.
+ * `read_only`: the server says the account may read it and not write it.
+ */
+export type TaskList = { href: string; name: string; color: string | null; read_only?: boolean };
 
 /**
  * `conflict`: changed elsewhere, reload. `invalid`: a rule says no.
  * `repeating`, `changed_dates`: a repeating task is not completed here, and
  * one with changed single dates not changed at all.
+ * `read_only`: the account may only read the list. `denied`: the server
+ * answered the change with 403.
  * `setup`: nobody is signed in or no list is chosen. `keyring`: it is locked.
  */
 export class ApiError extends Error {
@@ -137,6 +147,8 @@ export class ApiError extends Error {
       | 'invalid'
       | 'repeating'
       | 'changed_dates'
+      | 'read_only'
+      | 'denied'
       | 'server'
       | 'forbidden'
       | 'network'

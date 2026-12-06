@@ -15,6 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -68,6 +69,9 @@ pub struct View {
     /// The calendar this list's appointments are made in; `None` until one
     /// is picked.
     pub calendar: Option<String>,
+    /// The account may read this list and not write it: no task on it is
+    /// changed, here or by a load.
+    pub read_only: bool,
     /// What could not be read beside the tasks, in sentences for the user.
     pub problems: Vec<String>,
 }
@@ -100,6 +104,13 @@ pub enum BoardError {
     /// The board edits one VTODO, and this task is several.
     #[error("This repeating task has changed single dates. Change it in the tasks app.")]
     ChangedDates,
+    /// A task was to be written on a list the server says the account may
+    /// only read. Refused here, before any request.
+    #[error("This account may only read this list.")]
+    ReadOnly,
+    /// The server answered a write with 403: the account may not make it.
+    #[error("The server did not allow the change.")]
+    Denied,
     /// The server or the settings file could not be reached.
     #[error("{0}")]
     Server(String),
@@ -109,7 +120,10 @@ impl From<DavError> for BoardError {
     fn from(error: DavError) -> Self {
         match error {
             DavError::Conflict => BoardError::Conflict,
-            DavError::Server(message) => BoardError::Server(message),
+            DavError::Refused(StatusCode::FORBIDDEN, _) => BoardError::Denied,
+            DavError::Refused(_, message) | DavError::Server(message) => {
+                BoardError::Server(message)
+            }
         }
     }
 }
@@ -135,6 +149,8 @@ impl BoardError {
             BoardError::Invalid(_) => "invalid",
             BoardError::Repeating => "repeating",
             BoardError::ChangedDates => "changed_dates",
+            BoardError::ReadOnly => "read_only",
+            BoardError::Denied => "denied",
             BoardError::Server(_) => "server",
         }
     }
@@ -167,6 +183,8 @@ pub struct Board {
     /// Where the account's address books are: asked once per board, because
     /// a search is typed letter by letter and the answer is three requests.
     books: Option<Vec<Book>>,
+    /// The server says the account may only read this list.
+    read_only: bool,
     /// Why the contacts, and why the appointments, could not be read.
     unread: [Option<String>; 2],
 }
@@ -182,8 +200,15 @@ impl Board {
             events: Vec::new(),
             calendar: None,
             books: None,
+            read_only: false,
             unread: [None, None],
         }
+    }
+
+    /// Tells the board whether the account may only read its list, as the
+    /// server said when the list was chosen or listed (`setup.rs`).
+    pub fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = read_only;
     }
 
     /// Reads the list from the server and brings the tags of open tasks in
@@ -210,6 +235,7 @@ impl Board {
 
     /// Creates a card at the end of its column.
     pub async fn create(&mut self, new: NewCard) -> Result<View> {
+        self.writable()?;
         let layout = self.layout()?;
         let (columns, rule) = (&layout.columns, layout.rule);
         let now = task::now();
@@ -361,6 +387,7 @@ impl Board {
     }
 
     pub async fn delete(&mut self, href: &str, etag: &str) -> Result<View> {
+        self.writable()?;
         self.checked(href, etag)?;
         self.dav.delete(href, etag).await?;
         self.items.remove(href);
@@ -396,6 +423,7 @@ impl Board {
     /// Renames a column and, on every task, its tag and its title keyword.
     /// Starts from the list as the server holds it, as `set_columns` does.
     pub async fn rename_column(&mut self, from: &str, to: &str) -> Result<View> {
+        self.writable()?;
         self.load().await?;
         let Layout { mut columns, rule } = self.layout()?;
         let at = columns
@@ -676,10 +704,19 @@ impl Board {
         Item::parse(&resource.data).map_err(|_| BoardError::Conflict)
     }
 
-    /// The item at `href` to change it. A repeating task whose single dates
-    /// were changed is refused: it is several VTODOs in one object, and the
-    /// board edits one.
+    /// Refuses to write a task of a list the account may only read.
+    fn writable(&self) -> Result<()> {
+        if self.read_only {
+            return Err(BoardError::ReadOnly);
+        }
+        Ok(())
+    }
+
+    /// The item at `href` to change it; none on a list the account may only
+    /// read. A repeating task whose single dates were changed is refused: it
+    /// is several VTODOs in one object, and the board edits one.
     fn changeable(&self, href: &str, etag: &str) -> Result<Item> {
+        self.writable()?;
         let item = self.checked(href, etag)?;
         if item.has_changed_dates() {
             return Err(BoardError::ChangedDates);
@@ -689,12 +726,12 @@ impl Board {
 
     /// Writes an item over the version last loaded and keeps what the server
     /// then holds.
-    async fn write(&mut self, href: &str, item: &Item) -> Result<()> {
+    async fn write(&mut self, href: &str, item: &Item) -> std::result::Result<(), DavError> {
         let etag = self
             .items
             .get(href)
             .map(|r| r.etag.clone())
-            .ok_or(BoardError::Conflict)?;
+            .ok_or(DavError::Conflict)?;
         let stored = self.dav.update(href, &etag, &item.to_string()).await?;
         self.items.insert(href.to_owned(), stored);
         Ok(())
@@ -702,9 +739,10 @@ impl Board {
 
     /// Stage rule 1 over every open task. A task that changed elsewhere in
     /// the meantime is left for the next load. Under the `tags` rule there
-    /// is no title to follow, and nothing is read for it.
+    /// is no title to follow, and nothing is read for it; on a list the
+    /// account may only read, nothing is written.
     async fn follow_titles(&mut self, layout: &Layout) -> Result<()> {
-        if layout.rule == Rule::Tags {
+        if layout.rule == Rule::Tags || self.read_only {
             return Ok(());
         }
         let now = task::now();
@@ -721,8 +759,8 @@ impl Board {
                 continue;
             }
             match self.write(&href, &item).await {
-                Ok(()) | Err(BoardError::Conflict) => {}
-                Err(error) => return Err(error),
+                Ok(()) | Err(DavError::Conflict) => {}
+                Err(error) => return Err(error.into()),
             }
         }
         Ok(())
@@ -802,6 +840,7 @@ impl Board {
             people: self.people.clone(),
             events,
             calendar: self.calendar.clone(),
+            read_only: self.read_only,
             problems: self.unread.iter().flatten().cloned().collect(),
         }
     }

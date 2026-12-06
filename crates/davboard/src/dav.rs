@@ -24,13 +24,17 @@ type Http = AddAuthorization<net::Client>;
 
 const CALENDAR: &str = "text/calendar; charset=utf-8";
 
+const PRIVILEGE_SET: PropertyName = PropertyName::new(names::DAV, "current-user-privilege-set");
+const PRIVILEGE: PropertyName = PropertyName::new(names::DAV, "privilege");
+
 /// What a calendar is asked to be listed: its name, colour and place among
-/// the lists, and what it can hold.
-const LISTED: [&PropertyName; 4] = [
+/// the lists, what it can hold, and what the account may do with it.
+const LISTED: [&PropertyName; 5] = [
     &names::DISPLAY_NAME,
     &names::CALENDAR_COLOUR,
     &names::CALENDAR_ORDER,
     &names::SUPPORTED_CALENDAR_COMPONENT_SET,
+    &PRIVILEGE_SET,
 ];
 
 /// Whether `node` describes a calendar.
@@ -53,14 +57,41 @@ fn holds(node: Node, component: &str) -> bool {
         .any(|name| name.eq_ignore_ascii_case(component))
 }
 
+/// Whether the account may only read the calendar `node` describes: the
+/// server reports what the account may do (RFC 3744, 5.4), and neither
+/// `write`, nor `write-content`, nor `all` is among it.
+///
+/// A server that reports nothing leaves the calendar writable, and so does
+/// an empty set — that is how a server answers for a property it does not
+/// have (a `propstat` of its own with 404). A calendar wrongly taken for
+/// writable costs a refused write; one wrongly taken for read-only would
+/// lock its owner out.
+fn read_only(node: Node) -> bool {
+    let granted: Vec<&str> = node
+        .descendants()
+        .filter(|node| node.tag_name() == PRIVILEGE_SET)
+        .flat_map(|set| set.children())
+        .filter(|node| node.tag_name() == PRIVILEGE)
+        .flat_map(|privilege| privilege.children())
+        .filter(|node| node.is_element() && node.tag_name().namespace() == Some(names::DAV))
+        .map(|node| node.tag_name().name())
+        .collect();
+    !granted.is_empty()
+        && !granted
+            .iter()
+            .any(|name| matches!(*name, "write" | "write-content" | "all"))
+}
+
 /// The calendars of a calendar home that can hold one kind of component —
-/// tasks, or appointments — in one request.
+/// tasks, or appointments — in one request, each with whether the account
+/// may only read it.
 ///
 /// libdav's listing reads a property's text, and what a calendar can hold is
 /// a set of elements: asking each calendar for it (`GetSupportedComponents`)
 /// costs a request per calendar, fourteen and more on a real account. So the
 /// listing asks for the set too, libdav reads from the answer what it reads,
-/// and the set is read from the same answer here.
+/// and the set is read from the same answer here. So is what the account may
+/// do with each calendar.
 struct FindCalendars<'a> {
     listing: FindCollections<'a>,
     component: &'static str,
@@ -78,7 +109,7 @@ impl<'a> FindCalendars<'a> {
 }
 
 impl DavRequest for FindCalendars<'_> {
-    type Response = Vec<FoundCollection>;
+    type Response = Vec<(FoundCollection, bool)>;
     type ParseError = ParseResponseError;
     type Error<E> = WebDavError<E>;
 
@@ -94,21 +125,21 @@ impl DavRequest for FindCalendars<'_> {
         let calendars = self.listing.parse_response(parts, body)?.collections;
         let answer = roxmltree::Document::parse(std::str::from_utf8(body)?)?;
         // The responses libdav kept, by its own test, in the same order.
-        let holds: Vec<bool> = answer
+        let read: Vec<(bool, bool)> = answer
             .root_element()
             .descendants()
             .filter(|node| node.tag_name() == names::RESPONSE && is_calendar(*node))
-            .map(|node| holds(node, self.component))
+            .map(|node| (holds(node, self.component), read_only(node)))
             .collect();
-        if holds.len() != calendars.len() {
+        if read.len() != calendars.len() {
             return Err(ParseResponseError::InvalidResponse(
                 "the calendars of the listing could not be told apart".into(),
             ));
         }
         Ok(calendars
             .into_iter()
-            .zip(holds)
-            .filter_map(|(calendar, holds)| holds.then_some(calendar))
+            .zip(read)
+            .filter_map(|(calendar, (holds, read_only))| holds.then_some((calendar, read_only)))
             .collect())
     }
 }
@@ -221,6 +252,8 @@ pub struct List {
     pub name: String,
     /// The list's colour as the server keeps it (`#rrggbb`), if it has one.
     pub color: Option<String>,
+    /// The server says the account may read this list and not write it.
+    pub read_only: bool,
 }
 
 /// An address book the account offers.
@@ -236,6 +269,11 @@ pub enum DavError {
     /// The item changed or went away on the server since it was read.
     #[error("the task changed on the server since it was loaded")]
     Conflict,
+    /// The server answered a write with a refusal of its own: 403 where the
+    /// account may not write, 507 where the space is used up. The server is
+    /// there and the list can be read; this one change did not happen.
+    #[error("{1}")]
+    Refused(StatusCode, String),
     /// Anything else: the network, the credentials, the server's answer.
     #[error("{0}")]
     Server(String),
@@ -251,6 +289,22 @@ fn failed<E: std::fmt::Display>(what: &str) -> impl FnOnce(WebDavError<E>) -> Da
             "{what}: the server refused the sign-in (401). The app password may have been revoked — sign in again"
         )),
         other => DavError::Server(format!("{what}: {other}")),
+    }
+}
+
+/// `failed` for a write: a status the server refuses it with is told apart
+/// from a server that cannot be reached.
+fn refused<E: std::fmt::Display>(what: &str) -> impl FnOnce(WebDavError<E>) -> DavError + '_ {
+    move |error| match error {
+        WebDavError::BadStatusCode(status)
+            if !matches!(
+                status,
+                StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND | StatusCode::PRECONDITION_FAILED
+            ) =>
+        {
+            DavError::Refused(status, format!("{what}: {error}"))
+        }
+        other => failed(what)(other),
     }
 }
 
@@ -319,7 +373,7 @@ impl Dav {
         self.client
             .request(PutResource::new(&href).create(data, CALENDAR))
             .await
-            .map_err(failed("creating the task"))?;
+            .map_err(refused("creating the task"))?;
         self.fetch(&href).await
     }
 
@@ -331,7 +385,7 @@ impl Dav {
         self.client
             .request(PutResource::new(href).update(data, CALENDAR, etag))
             .await
-            .map_err(failed("writing the task"))?;
+            .map_err(refused("writing the task"))?;
         self.fetch(href).await
     }
 
@@ -340,7 +394,7 @@ impl Dav {
         self.client
             .request(Delete::new(href).with_etag(etag))
             .await
-            .map_err(failed("deleting the task"))?;
+            .map_err(refused("deleting the task"))?;
         Ok(())
     }
 
@@ -374,6 +428,7 @@ impl Dav {
         Ok(Some(List {
             name: text(&names::DISPLAY_NAME).unwrap_or_default().to_owned(),
             color: text(&names::CALENDAR_COLOUR).and_then(colour),
+            read_only: read_only(root),
             href,
         }))
     }
@@ -547,7 +602,7 @@ impl Dav {
         self.client
             .request(PutResource::new(&href).create(data, CALENDAR))
             .await
-            .map_err(failed("creating the appointment"))?;
+            .map_err(refused("creating the appointment"))?;
         self.fetch_in(&calendar, &href, "reading the appointment")
             .await
     }
@@ -557,7 +612,7 @@ impl Dav {
         self.client
             .request(Delete::new(href).with_etag(etag))
             .await
-            .map_err(failed("deleting the appointment"))?;
+            .map_err(refused("deleting the appointment"))?;
         Ok(())
     }
 
@@ -587,7 +642,7 @@ impl Dav {
                 .request(FindCalendars::new(home.path(), component))
                 .await
                 .map_err(failed("listing the calendars"))?;
-            for calendar in calendars {
+            for (calendar, read_only) in calendars {
                 // Name, colour and order come with the listing.
                 let property = |wanted: &PropertyName| {
                     calendar
@@ -605,6 +660,7 @@ impl Dav {
                         name: property(&names::DISPLAY_NAME).unwrap_or_default(),
                         color: property(&names::CALENDAR_COLOUR).and_then(|c| colour(&c)),
                         href: calendar.href,
+                        read_only,
                     },
                 ));
             }
@@ -644,4 +700,65 @@ fn resource(fetched: libdav::FetchedResource) -> Option<Resource> {
         etag: content.etag,
         data: content.data,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One response of a listing with this privilege set in it.
+    fn listed(privileges: &str) -> String {
+        format!(
+            r#"<multistatus xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <response><href>/demo/list/</href>
+    <propstat><prop><displayname>List</displayname>{privileges}</prop>
+      <status>HTTP/1.1 200 OK</status></propstat>
+  </response></multistatus>"#
+        )
+    }
+
+    fn only_read(privileges: &str) -> bool {
+        let answer = listed(privileges);
+        let answer = roxmltree::Document::parse(&answer).unwrap();
+        read_only(answer.root_element())
+    }
+
+    #[test]
+    fn a_list_is_read_only_when_the_reported_privileges_hold_no_write() {
+        // What Radicale reports for a collection the account may only read.
+        assert!(only_read(
+            "<current-user-privilege-set><privilege><read/></privilege>\
+             <privilege><C:read-free-busy/></privilege></current-user-privilege-set>"
+        ));
+        // Writing properties is not writing tasks.
+        assert!(only_read(
+            "<current-user-privilege-set><privilege><read/></privilege>\
+             <privilege><write-properties/></privilege></current-user-privilege-set>"
+        ));
+        // A privilege of that name from another namespace grants nothing.
+        assert!(only_read(
+            "<current-user-privilege-set><privilege><read/></privilege>\
+             <privilege><C:write/></privilege></current-user-privilege-set>"
+        ));
+    }
+
+    #[test]
+    fn write_write_content_and_all_each_make_a_list_writable() {
+        for granted in ["write", "write-content", "all"] {
+            assert!(
+                !only_read(&format!(
+                    "<current-user-privilege-set><privilege><read/></privilege>\
+                     <privilege><{granted}/></privilege></current-user-privilege-set>"
+                )),
+                "{granted}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_server_that_reports_no_privileges_leaves_the_list_writable() {
+        assert!(!only_read(""));
+        // A property the server does not have comes back empty, under 404.
+        assert!(!only_read("<current-user-privilege-set/>"));
+    }
 }

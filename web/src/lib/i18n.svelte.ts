@@ -61,6 +61,10 @@ export function explain(error: unknown): string {
       return t('errRepeating');
     case 'changed_dates':
       return t('errChangedDates');
+    case 'read_only':
+      return t('readOnly');
+    case 'denied':
+      return t('errDenied');
     case 'invalid':
       return t('errInvalid', { detail: known.message });
     default:

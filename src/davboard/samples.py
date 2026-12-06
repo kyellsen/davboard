@@ -44,6 +44,15 @@ PRIVATE_TASKS: list[Sample] = [
     ("Zahnarzttermin ausmachen", [], None, "", True),
 ]
 
+# A third list, the allotment club's, which the demo user may read and not
+# write: the board shows it and changes nothing on it.
+SHARED_LIST = ("Verein", "#8a6d3b", ["OFFEN"])
+SHARED_TASKS: list[Sample] = [
+    ("OFFEN Vereinsheim streichen", ["OFFEN"], 6, "", False),
+    ("OFFEN Sommerfest planen", ["OFFEN"], 20, "Zelt und Bänke", False),
+    ("Kassenbericht prüfen", [], 3, "", False),
+]
+
 CREATED = "20261101T080000Z"
 
 

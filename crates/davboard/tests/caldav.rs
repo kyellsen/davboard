@@ -106,8 +106,15 @@ impl Server {
 
     /// Another client of the account: it writes where the board only reads.
     fn other_client(&self) -> WebDavClient<tower_http::auth::AddAuthorization<net::Client>> {
-        let http =
-            tower_http::auth::AddAuthorization::basic(net::client().unwrap(), "demo", "demo");
+        self.client_of("demo")
+    }
+
+    /// A client of `user`: the test server takes any name and any password.
+    fn client_of(
+        &self,
+        user: &str,
+    ) -> WebDavClient<tower_http::auth::AddAuthorization<net::Client>> {
+        let http = tower_http::auth::AddAuthorization::basic(net::client().unwrap(), user, user);
         WebDavClient::new(self.url.parse().unwrap(), http)
     }
 
@@ -217,6 +224,11 @@ impl Proxy {
     /// A session of the account `demo` on `server`'s list, reaching it
     /// through this proxy.
     fn session(&self, server: &Server) -> Arc<Session> {
+        self.session_on(server, &server.list)
+    }
+
+    /// A session of the account `demo` on the list at `list`.
+    fn session_on(&self, server: &Server, list: &str) -> Arc<Session> {
         Arc::new(Session::new(Config {
             config_dir: server.settings.clone(),
             settings_dir: Some(server.settings.clone()),
@@ -227,7 +239,7 @@ impl Proxy {
                 url: self.url.clone(),
                 user: "demo".into(),
                 password: "demo".into(),
-                list: server.list.clone(),
+                list: list.to_owned(),
             }),
         }))
     }
@@ -1160,7 +1172,11 @@ async fn the_overview_of_the_lists_costs_the_same_however_many_calendars_there_a
     let session = proxy.session(&server);
     let (_, lists) = setup::lists(&session).await.unwrap();
     assert_eq!(lists.len(), 1, "{lists:?}");
-    let asked = proxy.requests().len();
+    // The account, its calendar home, and the calendars of that home with
+    // all the board shows of them — what it may do on each included.
+    let asked = proxy.requests();
+    assert_eq!(asked, ["PROPFIND /", "PROPFIND /demo/", "PROPFIND /demo/"]);
+    let asked = asked.len();
 
     server
         .calendar("Termine", &[CalendarComponent::VEvent])
@@ -1693,4 +1709,214 @@ async fn a_repeating_task_with_changed_single_dates_is_shown_and_never_written()
     let view = board.delete(&href, &seen.etag).await.unwrap();
     assert_eq!(view.cards.len(), 2);
     assert_eq!(get(&server, &href).await, None);
+}
+
+// ── A list the account may read and not write ──────────────────────────────
+
+/// The list the test server lets `demo` read and not write, and the user who
+/// may write it (`testserver.py`).
+const SHARED: &str = "/demo/shared/";
+const OWNER: &str = "owner";
+
+impl Server {
+    /// Makes the read-only list with these tasks in it, as its owner does;
+    /// their addresses.
+    async fn shared(&self, tasks: &[(&str, &str)]) -> Vec<String> {
+        let owner = self.client_of(OWNER);
+        let made = CreateCalendar::new(SHARED)
+            .with_display_name("Shared")
+            .with_components(&[CalendarComponent::VTodo]);
+        owner.request(made).await.unwrap();
+        let mut hrefs = Vec::new();
+        for (uid, body) in tasks {
+            let href = format!("{SHARED}{uid}.ics");
+            let put = PutResource::new(&href).create(calendar(uid, body), "text/calendar");
+            owner.request(put).await.unwrap();
+            hrefs.push(href);
+        }
+        hrefs
+    }
+}
+
+impl Proxy {
+    /// A board on the read-only list that was not told it is one: what a
+    /// server that reports no privileges leaves the board with.
+    fn board_on_shared(&self, server: &Server) -> Board {
+        let url = self.url.parse().unwrap();
+        let dav = Dav::new(net::client().unwrap(), &url, "demo", "demo", SHARED);
+        Board::new(dav, &server.settings)
+    }
+}
+
+/// What the server holds at `href` on the read-only list, byte for byte.
+async fn held_shared(server: &Server, href: &str) -> String {
+    let url = server.url.parse().unwrap();
+    let reader = Dav::new(net::client().unwrap(), &url, "demo", "demo", SHARED);
+    reader.fetch(href).await.unwrap().data
+}
+
+#[tokio::test]
+async fn a_list_the_account_may_only_read_is_shown_and_never_written() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    // The first title names a column its tags do not: on a list the account
+    // may write, a load would mirror it.
+    let hrefs = server
+        .shared(&[
+            ("a", "SUMMARY:ANGEBOT Müller\nCATEGORIES:ANFRAGE"),
+            ("b", "SUMMARY:Säge warten"),
+        ])
+        .await;
+    let before = held_shared(&server, &hrefs[0]).await;
+    drop(server.board(&COLUMNS));
+    let session = proxy.session(&server);
+
+    // The overview says which list is which, in the requests it always made.
+    let (_, lists) = setup::lists(&session).await.unwrap();
+    let rights: Vec<(&str, bool)> = lists
+        .iter()
+        .map(|list| (list.href.as_str(), list.read_only))
+        .collect();
+    assert_eq!(rights, [(SHARED, true), (server.list.as_str(), false)]);
+    assert_eq!(proxy.requests().len(), 3);
+
+    // Choosing the list keeps the answer with the account, in its one request.
+    let account = setup::choose(&session, SHARED).await.unwrap();
+    assert!(account.read_only);
+    assert_eq!(proxy.requests(), [format!("PROPFIND {SHARED}")]);
+
+    // The cards are shown as the server holds them, and nothing is written.
+    let mut board = session.board().unwrap();
+    let view = board.load().await.unwrap();
+    assert!(view.read_only);
+    assert_eq!(view.problems, Vec::<String>::new());
+    assert_eq!(view.cards.len(), 2);
+    let offer = card(&view, "ANGEBOT Müller").clone();
+    assert_eq!(offer.column.as_deref(), Some("ANGEBOT"));
+    assert_eq!(offer.task.tags, ["ANFRAGE"]);
+    assert_eq!(proxy.puts(), Vec::<String>::new());
+    proxy.requests();
+
+    // Every change to a task is refused here, before the server is asked.
+    let read_only = |refused: Result<View, BoardError>, what: &str| {
+        assert!(
+            matches!(refused, Err(BoardError::ReadOnly)),
+            "{what}: {refused:?}"
+        );
+    };
+    let new = NewCard {
+        title: "Kette schärfen".into(),
+        ..NewCard::default()
+    };
+    read_only(board.create(new).await, "create");
+    let note = Changes {
+        note: Some("Rückruf".into()),
+        ..Changes::default()
+    };
+    read_only(board.edit(&offer.href, &offer.etag, &note).await, "edit");
+    let done = Changes {
+        completed: Some(true),
+        ..Changes::default()
+    };
+    read_only(
+        board.edit(&offer.href, &offer.etag, &done).await,
+        "complete",
+    );
+    read_only(
+        board
+            .move_card(&offer.href, &offer.etag, Some("TERMIN"), None)
+            .await,
+        "move",
+    );
+    read_only(board.delete(&offer.href, &offer.etag).await, "delete");
+    read_only(board.rename_column("ANGEBOT", "OFFERTE").await, "rename");
+    assert_eq!(proxy.requests(), Vec::<String>::new());
+    assert_eq!(BoardError::ReadOnly.kind(), "read_only");
+    assert_eq!(
+        BoardError::ReadOnly.to_string(),
+        "This account may only read this list."
+    );
+
+    // The columns are the board's own and not the list's: they change, and
+    // still no task is written.
+    let view = board.set_columns(&names(&["ANGEBOT"])).await.unwrap();
+    assert_eq!(view.columns, ["ANGEBOT"]);
+    assert_eq!(proxy.puts(), Vec::<String>::new());
+    assert_eq!(held_shared(&server, &hrefs[0]).await, before);
+
+    // Back on a list of its own the account writes as ever.
+    let account = setup::choose(&session, &server.list).await.unwrap();
+    assert!(!account.read_only);
+    let mut board = session.board().unwrap();
+    board.load().await.unwrap();
+    let view = board
+        .create(NewCard {
+            title: "Kette schärfen".into(),
+            ..NewCard::default()
+        })
+        .await
+        .unwrap();
+    assert!(!view.read_only);
+    assert_eq!(titles(&view, None), ["Kette schärfen"]);
+}
+
+#[tokio::test]
+async fn the_overview_tells_an_account_what_it_may_now_do_on_its_list() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    server.shared(&[("a", "SUMMARY:Säge warten")]).await;
+    drop(server.board(&[]));
+    // The account was on the list before the board knew to ask: nothing
+    // says yet that it may only read there.
+    let session = proxy.session_on(&server, SHARED);
+    assert!(!session.account().unwrap().unwrap().read_only);
+
+    let (account, _) = setup::lists(&session).await.unwrap();
+
+    assert!(account.read_only);
+    assert!(session.account().unwrap().unwrap().read_only);
+    let mut board = session.board().unwrap();
+    assert!(board.load().await.unwrap().read_only);
+    let refused = board.create(NewCard::default()).await;
+    assert!(matches!(refused, Err(BoardError::ReadOnly)), "{refused:?}");
+}
+
+#[tokio::test]
+async fn a_write_the_server_forbids_says_that_the_server_did_not_allow_it() {
+    let server = Server::start();
+    let proxy = Proxy::start(&server).await;
+    let hrefs = server.shared(&[("a", "SUMMARY:Säge warten")]).await;
+    let before = held_shared(&server, &hrefs[0]).await;
+    drop(server.board(&[]));
+    // The board was not told that the account may only read here, as with
+    // a server that reports no privileges: the server's own refusal is what
+    // is left, and it is said as what it is.
+    let mut board = proxy.board_on_shared(&server);
+    let view = board.load().await.unwrap();
+    let saw = card(&view, "Säge warten").clone();
+    let denied = |refused: Result<View, BoardError>, what: &str| {
+        assert!(
+            matches!(refused, Err(BoardError::Denied)),
+            "{what}: {refused:?}"
+        );
+    };
+
+    let new = NewCard {
+        title: "Kette schärfen".into(),
+        ..NewCard::default()
+    };
+    denied(board.create(new).await, "create");
+    let note = Changes {
+        note: Some("Öl nachfüllen".into()),
+        ..Changes::default()
+    };
+    denied(board.edit(&saw.href, &saw.etag, &note).await, "edit");
+    denied(board.delete(&saw.href, &saw.etag).await, "delete");
+
+    assert_eq!(BoardError::Denied.kind(), "denied");
+    assert_eq!(
+        BoardError::Denied.to_string(),
+        "The server did not allow the change."
+    );
+    assert_eq!(held_shared(&server, &hrefs[0]).await, before);
 }

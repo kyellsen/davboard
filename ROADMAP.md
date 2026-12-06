@@ -36,6 +36,12 @@ run, and one server; it answers these:
 
 Open until someone runs them on a real account:
 
+- **Read-only lists on a Nextcloud and on Deck.** The board takes a list
+  for read-only when the server's `current-user-privilege-set` names neither
+  `write`, `write-content` nor `all` (ARCHITECTURE.md §12). Measured on
+  Radicale only: what a Nextcloud reports for a calendar shared without
+  write access, and what Deck reports for its boards' task lists, nobody
+  has looked at yet.
 - **Signing out revokes:** the entry is gone from *Devices & sessions*
   afterwards. The address used (`/ocs/v2.php/core/apppassword`) is from
   Nextcloud's documentation; whether a real server has answered it is not

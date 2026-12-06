@@ -25,6 +25,11 @@ was set, and 0.3.0 is still being added to. What is open is in
   and as `davboard stage-rule`. `title` is the default and works as before;
   under `tags` a task's column is read from its tags alone, a drag changes
   only the tags, and no title is ever rewritten. Switching rewrites no task.
+- A list the account may only read carries a lock in the sidebar. Its cards
+  are shown, one line says that the account may only read it, and nothing
+  that would change a task is on offer; `davboard lists` says
+  `"read_only": true`, and a change is refused before the server is asked
+  (exit 7, `read_only`).
 
 ### Changed
 
@@ -42,6 +47,11 @@ was set, and 0.3.0 is still being added to. What is open is in
   series — it used to show whichever date stood first, and an edit rewrote
   that date. The board now changes nothing of such a task; `edit`, `move`
   and `complete` are refused (exit 7, `changed_dates`).
+- Loading a list the account may only read no longer tries to bring tags in
+  line with titles there — it used to fail the whole load with the server's
+  403.
+- A change the server answers with 403 says "The server did not allow the
+  change." (`denied`) instead of an unexplained server error.
 - A card dropped anywhere on a lane lands in that lane; on an empty column it
   used to fall back into its old one.
 - Making a column out of a tag in use no longer takes that tag from cards in

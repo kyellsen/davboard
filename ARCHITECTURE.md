@@ -368,3 +368,50 @@ series, and one per changed date with a `RECURRENCE-ID`.
 - **One VTODO with an `RRULE` is edited and moved like any other**: those
   writes touch the owned lines of the one VTODO, and the rule is a foreign
   line that goes back byte for byte (§3).
+
+## 12. A list the account may only read is shown, and no write is tried
+
+A task list can be shared with an account for reading only. The server says
+what the account may do in `DAV:current-user-privilege-set` (RFC 3744, 5.4).
+
+- **The privileges are asked in the requests that are made anyway**: the
+  overview of the lists (`FindCalendars`) and the one `PROPFIND` that
+  chooses a list (`Dav::task_list`) each ask for one property more.
+  **Why:** a start waits for the overview, and it is three requests however
+  many calendars there are (§1); a request per list would undo that.
+- **Read-only means: privileges are reported, and neither `write` nor
+  `write-content` nor `all` is among them** (`read_only` in `dav.rs`). No
+  set, or an empty one, leaves the list writable. **Why:** a server need not
+  report privileges, and an empty element is how one answers for a property
+  it does not have. A writable list taken for read-only would lock its owner
+  out with nothing to click; the other mistake costs one refused write, said
+  as what it is (below).
+- **The answer is kept with the account** (`Account::read_only`): written
+  when the list is chosen, and again by every overview that finds it changed
+  (`setup::lists`). **Why:** a command starts fresh and makes no overview,
+  so it needs the answer on disk; the page asks for the overview at every
+  start, so a right that changed on the server is known after the next start
+  of the page or the next `davboard lists`. An account from the environment
+  has nothing on disk: its page learns from the overview, and a command with
+  it hears of the list from the server's refusal.
+- **On such a list the board writes no task** (`BoardError::ReadOnly`, from
+  `Board::writable`, before any request): none is created, edited, moved,
+  completed or deleted, no column is renamed — a rename rewrites tasks —
+  and a load mirrors nothing (§5). Columns, their order and the stage rule
+  stay the user's to change: they are in the board's own settings file. An
+  appointment is made in a calendar, not on the list (§10).
+  **Why refuse where the server would anyway:** a load would send one doomed
+  write per task whose tags trail its title, on every load, and the user
+  would learn what the list is from a failure instead of from the page.
+- **A write the server answers with 403 is said as that** on any list:
+  `DavError::Refused` keeps the status of a refused write apart from a
+  server that cannot be reached, and 403 becomes `BoardError::Denied`, "The
+  server did not allow the change." **Why:** it used to arrive as `writing
+  the task: http request returned 403 Forbidden` under "the server did not
+  play along", which reads like an outage — and it is what is left where a
+  server reports no privileges.
+
+Measured against Radicale 3 with rights from a file (`testserver.py`): a
+collection the account may only read reports `read` and `read-free-busy`,
+one it may write adds `write`, `write-content` and `all`. Not verified on a
+Nextcloud share or a Deck board (ROADMAP.md).

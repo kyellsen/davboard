@@ -33,6 +33,41 @@ LIST_COLOUR = "#0082c9"
 BOOK_PATH = f"/{USER}/contacts/"
 CALENDAR_PATH = f"/{USER}/calendar/"
 
+# A task list the demo user may read and not write, as one shared with it
+# read-only is. Nothing is there until ``OWNER`` — who may write everywhere —
+# makes it (``Server.make_list(..., user=OWNER)``).
+OWNER = "owner"
+SHARED_PATH = f"/{USER}/shared/"
+
+# Radicale's "owner_only" for everyone, spelled out, with the two rules above
+# in front: the first section that matches a request decides.
+RIGHTS = """\
+[owner]
+user: owner
+collection: .*
+permissions: RrWw
+
+[shared]
+user: .+
+collection: {user}/shared(/.*)?
+permissions: r
+
+[root]
+user: .+
+collection:
+permissions: R
+
+[principal]
+user: .+
+collection: {user}
+permissions: RW
+
+[collections]
+user: .+
+collection: {user}/[^/]+
+permissions: rw
+"""
+
 MKCALENDAR = """<?xml version="1.0" encoding="utf-8"?>
 <C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"
               xmlns:I="http://apple.com/ns/ical/">
@@ -72,9 +107,11 @@ class Server:
             "DAVBOARD_CONFIG_DIR": str(self.folder / "config"),
         }
 
-    def request(self, method: str, path: str, body: str = "", **headers: str) -> bytes:
-        """Send one request as the demo user and return the response body."""
-        credentials = b64encode(f"{USER}:{PASSWORD}".encode()).decode()
+    def request(
+        self, method: str, path: str, body: str = "", *, user: str = USER, **headers: str
+    ) -> bytes:
+        """Send one request, as the demo user or as ``user``; the response body."""
+        credentials = b64encode(f"{user}:{PASSWORD}".encode()).decode()
         request = urllib.request.Request(
             self.url.rstrip("/") + path,
             data=body.encode() or None,
@@ -84,14 +121,17 @@ class Server:
         with urllib.request.urlopen(request, timeout=10) as response:
             return bytes(response.read())
 
-    def put(self, name: str, calendar: str, list_path: str = LIST_PATH) -> None:
+    def put(
+        self, name: str, calendar: str, list_path: str = LIST_PATH, *, user: str = USER
+    ) -> None:
         """Store one calendar object in a task list."""
-        self.request("PUT", f"{list_path}{name}", calendar, **{"Content-Type": "text/calendar"})
+        content = {"Content-Type": "text/calendar"}
+        self.request("PUT", f"{list_path}{name}", calendar, user=user, **content)
 
-    def make_list(self, path: str, name: str, colour: str) -> None:
+    def make_list(self, path: str, name: str, colour: str, *, user: str = USER) -> None:
         """Create one more task list beside the one at ``LIST_PATH``."""
         body = MKCALENDAR.format(name=name, colour=colour, component="VTODO")
-        self.request("MKCALENDAR", path, body, **{"Content-Type": "text/xml"})
+        self.request("MKCALENDAR", path, body, user=user, **{"Content-Type": "text/xml"})
 
     def make_calendar(self, path: str = CALENDAR_PATH, name: str = "Calendar") -> None:
         """Create a calendar that holds appointments."""
@@ -120,12 +160,15 @@ def running(port: int = 0) -> Generator[Server]:
     """Run Radicale with an empty task list at ``LIST_PATH`` for the block."""
     port = port or free_port()
     with tempfile.TemporaryDirectory(prefix="davboard-radicale-") as folder:
+        rights = Path(folder) / "rights"
+        rights.write_text(RIGHTS, encoding="utf-8")
         configuration = radicale_config.load()
         configuration.update(
             {
                 "server": {"hosts": f"127.0.0.1:{port}"},
                 "storage": {"filesystem_folder": folder},
                 "auth": {"type": "none"},
+                "rights": {"type": "from_file", "file": str(rights)},
                 "logging": {"level": "error"},
             },
             "davboard test server",

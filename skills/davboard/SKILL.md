@@ -74,9 +74,15 @@ first —, `calendar`, `stage_rule` and `problems`: sentences about what could n
 beside the tasks. Report a problem; the cards are complete all the same.
 
 `davboard lists` shows the account's task lists (`href`, `name`, `color`,
-`chosen`). Every list has its own columns; `davboard use <name>` switches
-which one the commands work on — and the board, at its next start. Do not
-switch it without being asked: it is the user's board too.
+`chosen`, `read_only`). Every list has its own columns; `davboard use <name>`
+switches which one the commands work on — and the board, at its next start.
+Do not switch it without being asked: it is the user's board too.
+
+A list with `"read_only": true` is shared with the account for reading:
+`cards` works, and every command that changes a task is refused (exit 7,
+`read_only`) before the server is asked. Say that the account may only read
+the list; whoever shares it can change that, and `davboard lists` reads the
+rights anew.
 
 ## Change
 
@@ -198,6 +204,7 @@ It is the user's choice about their titles: change it only when asked.
 | Exit | `error` | Do |
 |---|---|---|
 | 1 | `server` | the server or the network; the message says which. Try once more, then report |
+| 1 | `denied` | the server did not allow the change (403): the account may not write there. Report it; do not retry |
 | 2 | — | a usage error; `davboard <command> --help` |
 | 3 | `setup` | nobody signed in or no list: see "Before the first command" |
 | 4 | `keyring` | the keyring is unreachable: report, do not work around it |
@@ -205,6 +212,7 @@ It is the user's choice about their titles: change it only when asked.
 | 6 | `not_found` | no such card or column; the message lists the columns |
 | 7 | `invalid` | a rule refused it (a column of two words, an empty title); the message says which |
 | 7 | `repeating`, `changed_dates` | a repeating task: see "Repeating tasks". Report the message; do not retry |
+| 7 | `read_only` | the account may only read this list: see "Read". Report the message; do not retry |
 
 Never look for the password, in the keyring or anywhere else, and never
 call the CalDAV server yourself: every write must go through the command,

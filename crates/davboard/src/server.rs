@@ -112,10 +112,15 @@ impl App {
         ]
     }
 
-    /// The board, opened on first use.
+    /// The board, opened on first use. One that is open is told again what
+    /// the account may do on its list: the overview of the lists may have
+    /// heard since that it changed (`setup::lists`).
     async fn board(&self) -> Result<MappedMutexGuard<'_, Board>, Failure> {
         let mut board = self.board.lock().await;
-        if board.is_none() {
+        if let Some(open) = board.as_mut() {
+            let account = self.session.account()?;
+            open.set_read_only(account.is_some_and(|account| account.read_only));
+        } else {
             let session = self.session.clone();
             *board = Some(blocking(move || session.board()).await?);
         }
@@ -225,11 +230,16 @@ impl IntoResponse for Failure {
                 (StatusCode::UNPROCESSABLE_ENTITY, "invalid", message)
             }
             // A rule of its own kind: the page has the sentence in both languages.
-            Failure::Board(error @ (BoardError::Repeating | BoardError::ChangedDates)) => (
+            Failure::Board(
+                error @ (BoardError::Repeating | BoardError::ChangedDates | BoardError::ReadOnly),
+            ) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 error.kind(),
                 error.to_string(),
             ),
+            Failure::Board(error @ BoardError::Denied) => {
+                (StatusCode::BAD_GATEWAY, error.kind(), error.to_string())
+            }
             Failure::Board(BoardError::Server(message))
             | Failure::Open(OpenError::Other(message)) => {
                 (StatusCode::BAD_GATEWAY, "server", message)
@@ -442,7 +452,14 @@ async fn lists(State(app): State<Arc<App>>) -> Told {
     let (account, lists) = setup::lists(&app.session).await?;
     let lists: Vec<Value> = lists
         .into_iter()
-        .map(|list| json!({"href": list.href, "name": list.name, "color": list.color}))
+        .map(|list| {
+            json!({
+                "href": list.href,
+                "name": list.name,
+                "color": list.color,
+                "read_only": list.read_only,
+            })
+        })
         .collect();
     Ok(Json(json!({"chosen": account.list, "lists": lists})))
 }

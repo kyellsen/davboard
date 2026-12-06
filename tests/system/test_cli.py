@@ -90,6 +90,7 @@ def test_status_and_lists_describe_the_account(cli: Cli) -> None:
             "href": testserver.LIST_PATH,
             "name": "Tasks",
             "color": testserver.LIST_COLOUR,
+            "read_only": False,
         }
     ]
 
@@ -334,6 +335,34 @@ def test_a_repeating_task_is_marked_and_neither_ended_nor_rewritten(cli: Cli) ->
         assert (code, failure["error"]) == (7, "changed_dates"), command
     assert cli.caldav.request("GET", moved["href"]) == before
     assert cli.ok("delete", moved["uid"])["deleted"] == moved["uid"]
+
+
+def test_a_list_the_account_may_only_read_is_marked_and_no_write_reaches_it(cli: Cli) -> None:
+    shared, owner = testserver.SHARED_PATH, testserver.OWNER
+    name, calendar = samples.calendars(date(2027, 1, 30))[0]
+    cli.caldav.make_list(shared, "Shared", "#8a6d3b", user=owner)
+    cli.caldav.put(name, calendar, shared, user=owner)
+    before = cli.caldav.request("GET", f"{shared}{name}")
+
+    rights = {listed["href"]: listed["read_only"] for listed in cli.ok("lists")}
+    assert rights == {testserver.LIST_PATH: False, shared: True}
+
+    # An account from the environment keeps nothing between two commands, so
+    # here it is the server that refuses; a stored account is refused before
+    # that, as `read_only` (the Rust tests in `tests/caldav.rs`).
+    on_shared = Cli(environment={**cli.environment, "DAVBOARD_LIST": shared}, caldav=cli.caldav)
+    card = on_shared.ok("cards")["cards"][0]
+    assert card["title"] == "ANFRAGE Petersen Kirschbaum"
+    for command in (
+        ["add", "Kette schärfen"],
+        ["edit", card["uid"], "--note", "Rückruf"],
+        ["complete", card["uid"]],
+        ["delete", card["uid"]],
+    ):
+        code, failure = on_shared.run(*command)
+        assert (code, failure["error"]) == (1, "denied"), command
+        assert failure["message"] == "The server did not allow the change."
+    assert cli.caldav.request("GET", f"{shared}{name}") == before
 
 
 def test_each_kind_of_failure_has_its_exit_code(cli: Cli) -> None:

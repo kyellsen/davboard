@@ -19,6 +19,8 @@
     events: Appointment[];
     /** The title is being typed in place. */
     typing: boolean;
+    /** The account may only read the list: the card is not completed here. */
+    locked?: boolean;
     ontoggle: () => void;
     /** The typing ended with a title to keep. */
     onsave: (title: string) => void;
@@ -27,7 +29,17 @@
     /** Open the dialog with everything else: note, due date, tags. */
     ondetails: () => void;
   };
-  let { card, people, events, typing, ontoggle, onsave, oncancel, ondetails }: Props = $props();
+  let {
+    card,
+    people,
+    events,
+    typing,
+    locked = false,
+    ontoggle,
+    onsave,
+    oncancel,
+    ondetails,
+  }: Props = $props();
 
   const due = $derived(label(card.due, new Date(), language.current));
   /** The next appointment that is not over, and when it is. */
@@ -105,6 +117,7 @@
   tabindex="-1"
   title={t(card.completed ? 'reopenKey' : 'completeKey')}
   aria-label={t(card.completed ? 'reopen' : 'complete')}
+  disabled={locked}
   onclick={(e) => {
     e.stopPropagation();
     ontoggle();
@@ -229,6 +242,9 @@
   }
   .title {
     cursor: text;
+  }
+  .check:disabled + .body .title {
+    cursor: default;
   }
   .title-edit {
     display: block;

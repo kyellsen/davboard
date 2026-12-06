@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { TaskList } from './api';
   import { t } from './i18n.svelte';
+  import Icon from './Icon.svelte';
   import Logo from './Logo.svelte';
 
   // The account's task lists, one click apart. The list that is shown is
@@ -35,6 +36,11 @@
       >
         <span class="dot" style:--dot={list.color}></span>
         <span class="name">{list.name}</span>
+        {#if list.read_only}
+          <span class="lock" role="img" title={t('readOnly')} aria-label={t('readOnly')}>
+            <Icon name="lock" />
+          </span>
+        {/if}
       </button>
     {/each}
   </nav>
@@ -105,6 +111,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .lock {
+    display: grid;
+    flex: none;
+    margin-left: auto;
+    color: var(--muted);
+    --icon: 0.95rem;
   }
   .who {
     overflow: hidden;

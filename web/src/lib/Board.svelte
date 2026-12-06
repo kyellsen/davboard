@@ -126,6 +126,14 @@
   const account = () => ({ server: session.server, user: session.user });
   const shownList = $derived(heading ?? session.list);
   const currentList = $derived(lists?.find((l) => same(l.href, shownList)));
+  /**
+   * The account may only read this list: its cards are shown, and nothing
+   * that would write a task is on offer. The overview of the lists knows it
+   * first and for certain; until it has answered, the board's own word counts.
+   */
+  const readOnly = $derived(currentList?.read_only ?? view?.read_only ?? false);
+  /** The cards can be looked at, not changed: the list has not answered yet, or may only be read. */
+  const frozen = $derived(!synced || readOnly);
   const listName = $derived(
     currentList?.name ||
       (heading === null && session.list_name) ||
@@ -690,7 +698,7 @@
   }
 
   function startTyping(card: Card) {
-    if (!synced || isGhost(card.href)) return;
+    if (frozen || isGhost(card.href)) return;
     typing = card.href;
   }
 
@@ -916,7 +924,7 @@
       if (direction[0] !== 0 && !looking) shiftColumn(direction[0]);
     } else if (direction) {
       if (!event.shiftKey) go(...direction);
-      else if (!looking) nudge(...direction);
+      else if (!frozen) nudge(...direction);
     } else if (event.altKey) {
       return;
     } else if (key === 'r') {
@@ -941,12 +949,15 @@
       return;
     } else if (key === 'n' && event.shiftKey) {
       columnInput?.focus();
+    } else if (key === 'e' && card && !isGhost(card.href)) {
+      details = card;
+    } else if (readOnly) {
+      // The keys below write a task.
+      return;
     } else if (key === 'n') {
       focusAdd(cursor.lane);
     } else if (key === 'Enter' && card) {
       startTyping(card);
-    } else if (key === 'e' && card && !isGhost(card.href)) {
-      details = card;
     } else if ((key === 'c' || key === 'x') && card && !isGhost(card.href)) {
       void toggle(card);
     } else if ((key === 'Delete' || key === 'Backspace') && card && !isGhost(card.href)) {
@@ -1022,6 +1033,7 @@
     people={view?.people ?? {}}
     events={view?.events[card.uid] ?? []}
     typing={typing === card.href}
+    locked={readOnly}
     ontoggle={() => toggle(card)}
     onsave={(title) => retitle(card, title)}
     oncancel={() => {
@@ -1047,7 +1059,9 @@
         }}
       />
     {:else}
-      <h2 ondblclick={() => (renaming = lane.column)}>{lane.column ?? t('noColumn')}</h2>
+      <h2 ondblclick={() => (renaming = readOnly ? null : lane.column)}>
+        {lane.column ?? t('noColumn')}
+      </h2>
       <span class="count">{lane.cards.length}</span>
       <span class="actions" class:pinned={sort !== 'manual' || sortMenu === lane.id}>
         {#if lane.column !== null}
@@ -1055,6 +1069,7 @@
             class="icon-button hover-only"
             title={t('renameKey')}
             aria-label={t('rename')}
+            disabled={readOnly}
             onclick={() => (renaming = lane.column)}
           >
             <Icon name="pencil" />
@@ -1111,7 +1126,7 @@
         type: 'card',
         flipDurationMs: FLIP,
         zoneTabIndex: -1,
-        dragDisabled: !synced || typing !== null,
+        dragDisabled: frozen || typing !== null,
         delayTouchStart: true,
         dropTargetStyle: {},
         dropTargetClasses: ['drop-target'],
@@ -1151,7 +1166,7 @@
         aria-label={t('addCardIn', { column: lane.column ?? t('noColumn') })}
         autocomplete="off"
         enterkeyhint="done"
-        disabled={!synced}
+        disabled={frozen}
         onfocus={() => {
           if (cursor.lane !== index) cursor = { lane: index, href: rows(lane)[0]?.href ?? null };
         }}
@@ -1205,6 +1220,11 @@
         <span class="name">{listName}</span>
       </h1>
       {#if view !== null && !synced}<span class="sync">{t('syncing')}</span>{/if}
+      {#if readOnly}
+        <span class="read-only" title={t('readOnly')}>
+          <Icon name="lock" /><span>{t('readOnly')}</span>
+        </span>
+      {/if}
       <span class="grow"></span>
       <label class="filter">
         <Icon name="search" />
@@ -1398,6 +1418,7 @@
     people={view?.people ?? {}}
     events={view?.events[details.uid] ?? []}
     calendar={view?.calendar ?? null}
+    {readOnly}
     onedit={edit}
     ondelete={remove}
     onschedule={schedule}

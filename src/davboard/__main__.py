@@ -3,7 +3,8 @@
 python -m davboard serve            an empty task list; prints one line,
                                     ``READY <url> <list path>``, and runs
                                     until its standard input closes
-python -m davboard demo -- <cmd>    two task lists with sample tasks, an
+python -m davboard demo -- <cmd>    two task lists with sample tasks and
+                                    a third the account may only read, an
                                     address book the tasks link to, a
                                     calendar with an appointment, and a
                                     settings directory with the lists'
@@ -57,6 +58,12 @@ def demo(command: list[str]) -> int:
             server.put(name, calendar, private)
         for name, calendar in samples.repeating(today):
             server.put(name, calendar, private)
+        # Made and filled by its owner; the demo user may only read it.
+        title, colour, shared_columns = samples.SHARED_LIST
+        shared, owner = testserver.SHARED_PATH, testserver.OWNER
+        server.make_list(shared, title, colour, user=owner)
+        for name, calendar in samples.calendars(today, samples.SHARED_TASKS, "davboard-verein"):
+            server.put(name, calendar, shared, user=owner)
         environment = server.environment()
         settings = server.folder / "settings"
         settings.mkdir()
@@ -69,6 +76,7 @@ def demo(command: list[str]) -> int:
                             "calendar": testserver.CALENDAR_PATH,
                         },
                         private.rstrip("/"): {"columns": columns},
+                        shared.rstrip("/"): {"columns": shared_columns},
                     }
                 }
             ),

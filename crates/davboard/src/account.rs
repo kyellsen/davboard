@@ -24,6 +24,10 @@ pub struct Account {
     pub list: String,
     /// The list's name as the server shows it, for the page's title.
     pub list_name: String,
+    /// The server said the account may read the list and not write it, when
+    /// the list was chosen or last listed. The board refuses every write of
+    /// a task there before it asks the server.
+    pub read_only: bool,
     /// Signed in through Nextcloud's login flow: the app password is the
     /// board's own, and signing out revokes it on the server.
     pub nextcloud: bool,

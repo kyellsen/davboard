@@ -275,6 +275,26 @@ input[type='radio'] {
   white-space: nowrap;
 }
 
+/* The list may only be read: said once, where the list is named. */
+.bar .read-only {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.2rem 0.6rem;
+  border-radius: var(--radius-pill);
+  background: var(--chip);
+  color: var(--chip-text);
+  font-size: 0.85rem;
+  --icon: 0.95rem;
+}
+
+.bar .read-only span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .bar .filter {
   position: relative;
   display: flex;

@@ -68,8 +68,9 @@ pub struct Session {
     pub config: Config,
     secrets: Secrets,
     /// The list an account from the environment was switched to, for this
-    /// run: the environment names one list, and the demo has more.
-    switched: Mutex<Option<(String, String)>>,
+    /// run: the environment names one list, and the demo has more. Its path,
+    /// its name, and whether the account may only read it.
+    switched: Mutex<Option<(String, String, bool)>>,
     /// The connections to the server, made on first use and kept for the
     /// run: every client this session hands out is built on a clone, so a
     /// switch of the list does not shake hands with the server again.
@@ -101,12 +102,14 @@ impl Session {
     pub fn account(&self) -> Result<Option<Account>, OpenError> {
         if let Some(fixed) = &self.config.fixed {
             let switched = self.switched.lock().expect("no panic while held").clone();
-            let (list, list_name) = switched.unwrap_or_else(|| (fixed.list.clone(), String::new()));
+            let (list, list_name, read_only) =
+                switched.unwrap_or_else(|| (fixed.list.clone(), String::new(), false));
             return Ok(Some(Account {
                 server: fixed.url.clone(),
                 user: fixed.user.clone(),
                 list,
                 list_name,
+                read_only,
                 ..Account::default()
             }));
         }
@@ -173,7 +176,9 @@ impl Session {
         if account.list.is_empty() {
             return Err(OpenError::NoList);
         }
-        Ok(Board::new(dav, &self.settings_dir(&account)))
+        let mut board = Board::new(dav, &self.settings_dir(&account));
+        board.set_read_only(account.read_only);
+        Ok(board)
     }
 
     /// Where the columns are kept: the environment's word, then the
@@ -210,15 +215,19 @@ impl Session {
         Ok(kept)
     }
 
-    /// Changes the stored account — its list, its settings directory.
+    /// Changes the stored account — its list and what the account may do on
+    /// it, its settings directory.
     pub fn update(&self, change: impl FnOnce(&mut Account)) -> Result<Account, OpenError> {
         let mut account = self.account()?.ok_or(OpenError::NotSignedIn)?;
         change(&mut account);
         if self.config.fixed.is_some() {
             // Nothing of such an account is stored; the list is switched for
             // this run.
-            *self.switched.lock().expect("no panic while held") =
-                Some((account.list.clone(), account.list_name.clone()));
+            *self.switched.lock().expect("no panic while held") = Some((
+                account.list.clone(),
+                account.list_name.clone(),
+                account.read_only,
+            ));
             return Ok(account);
         }
         account::save(&self.config.config_dir, &account)

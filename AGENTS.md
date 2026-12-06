@@ -45,9 +45,10 @@ nowhere else. Nothing in it is needed to use the board.
   **Why:** both that were tried rewrote lines they were not asked to touch
   (ARCHITECTURE.md §3, measured).
 - **A task is changed only through `Board::changeable`**, which refuses a
-  calendar object of several VTODOs; a repeating task is never completed
-  (ARCHITECTURE.md §11). **Why:** a new write path that skips it rewrites
-  one date of a series, or ends the series, and no client says so.
+  calendar object of several VTODOs and a list the account may only read; a
+  repeating task is never completed (ARCHITECTURE.md §11, §12). **Why:** a
+  write path that skips it rewrites one date of a series, or ends the
+  series, and no client says so.
 - **Every write carries the ETag the page saw.** No write without `If-Match`,
   no retry after a conflict.
   **Why:** a retry is an overwrite of what another device just did.

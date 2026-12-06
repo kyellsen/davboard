@@ -93,6 +93,10 @@ it, and light and dark with it.
   repetition.
 - **The sidebar** (the button left of the list's name) shows every task
   list of the account, in the colours the Nextcloud gives them.
+- **A list shared with you for reading only carries a lock** in the sidebar.
+  The board shows its cards and says in one line that the account may only
+  read it; adding, typing, dragging, completing and deleting are off there,
+  and loading it changes nothing on the server.
 - **More columns than the window is wide:** the mouse wheel moves the board
   sideways wherever nothing under it scrolls up and down, the empty ground
   of the board can be grabbed and pulled, an arrow at either edge steps one
@@ -170,8 +174,9 @@ just demo     # the board on a throwaway CalDAV server with sample tasks
 ```
 
 `just demo` needs no sign-in: it starts a CalDAV server on a loopback port,
-fills it with a tree-care business's week — tasks, an address book and a
-calendar, all invented — and opens the board on it.
+fills it with a tree-care business's week — tasks, an address book, a
+calendar and a list the account may only read, all invented — and opens the
+board on it.
 Nothing it shows is kept.
 
 ## How a task finds its column

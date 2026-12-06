@@ -54,13 +54,27 @@ pub async fn password(
 }
 
 /// The task lists of the signed-in account.
+///
+/// The answer says what the account may do on each list, and the account
+/// keeps that for its chosen one: what was shared for reading yesterday may
+/// be shared for writing today, and this is where the board hears of it.
 pub async fn lists(session: &Arc<Session>) -> Result<(Account, Vec<List>), OpenError> {
     let held = session.clone();
-    let (account, dav) = blocking(move || held.dav()).await?;
+    let (mut account, dav) = blocking(move || held.dav()).await?;
     let lists = dav
         .task_lists()
         .await
         .map_err(|e| OpenError::Other(e.to_string()))?;
+    let path = |href: &str| href.trim_end_matches('/').to_owned();
+    let chosen = lists
+        .iter()
+        .find(|list| !account.list.is_empty() && path(&list.href) == path(&account.list));
+    if let Some(read_only) = chosen.map(|list| list.read_only)
+        && read_only != account.read_only
+    {
+        let session = session.clone();
+        account = blocking(move || session.update(|account| account.read_only = read_only)).await?;
+    }
     Ok((account, lists))
 }
 
@@ -82,6 +96,7 @@ pub async fn choose(session: &Arc<Session>, href: &str) -> Result<Account, OpenE
         session.update(|account| {
             account.list = chosen.href;
             account.list_name = chosen.name;
+            account.read_only = chosen.read_only;
         })
     })
     .await

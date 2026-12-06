@@ -26,6 +26,8 @@
     events: Appointment[];
     /** The calendar this list's appointments are made in, if one is chosen. */
     calendar: string | null;
+    /** The account may only read the list: the task is shown and not changed. */
+    readOnly?: boolean;
     onedit: (card: Card, changes: Changes) => void;
     ondelete: (card: Card) => void;
     onclose: () => void;
@@ -39,6 +41,7 @@
     people,
     events,
     calendar,
+    readOnly = false,
     onedit,
     ondelete,
     onclose,
@@ -196,6 +199,7 @@
 
   function save(event: SubmitEvent) {
     event.preventDefault();
+    if (readOnly) return onclose();
     const due = fromFields(form);
     const changes: Changes = {};
     if (form.title !== initial.title) changes.title = form.title;
@@ -230,14 +234,15 @@
 <dialog bind:this={element} {onclose} onkeydown={keydown}>
   <form onsubmit={save}>
     <h2>{t('editTask')}</h2>
+    {#if readOnly}<p class="hint">{t('readOnly')}</p>{/if}
     <label>
       {t('title')}
       <!-- svelte-ignore a11y_autofocus -->
-      <input bind:value={form.title} required autofocus autocomplete="off" />
+      <input bind:value={form.title} required autofocus autocomplete="off" disabled={readOnly} />
     </label>
     <label>
       {t('note')}
-      <textarea bind:value={form.note} rows="4"></textarea>
+      <textarea bind:value={form.note} rows="4" disabled={readOnly}></textarea>
     </label>
     {#if noteChips(form.note).length}
       <div class="chips" aria-label={t('links')}>
@@ -249,23 +254,25 @@
     <div class="row">
       <label>
         {t('due')}
-        <input type="date" bind:value={form.date} />
+        <input type="date" bind:value={form.date} disabled={readOnly} />
       </label>
       <label>
         {t('time')}
-        <input type="time" bind:value={form.time} disabled={!form.date} />
+        <input type="time" bind:value={form.time} disabled={!form.date || readOnly} />
       </label>
     </div>
-    <div class="quick">
-      {#each quick as [name, days] (name)}
-        <button type="button" onclick={() => (form.date = inDays(days))}>{t(name)}</button>
-      {/each}
-      {#if form.date}
-        <button type="button" onclick={() => ((form.date = ''), (form.time = ''))}>
-          {t('noDate')}
-        </button>
-      {/if}
-    </div>
+    {#if !readOnly}
+      <div class="quick">
+        {#each quick as [name, days] (name)}
+          <button type="button" onclick={() => (form.date = inDays(days))}>{t(name)}</button>
+        {/each}
+        {#if form.date}
+          <button type="button" onclick={() => ((form.date = ''), (form.time = ''))}>
+            {t('noDate')}
+          </button>
+        {/if}
+      </div>
+    {/if}
     <label>
       {t('tags')}
       <input
@@ -273,6 +280,7 @@
         placeholder={t('tagsPlaceholder')}
         list="known-tags"
         autocomplete="off"
+        disabled={readOnly}
       />
     </label>
     <datalist id="known-tags">
@@ -294,6 +302,7 @@
               class="drop"
               title={t('unlinkContact', { name: contact.name })}
               aria-label={t('unlinkContact', { name: contact.name })}
+              disabled={readOnly}
               onclick={() => unlink(index)}
             >
               <Icon name="close" />
@@ -321,6 +330,7 @@
         placeholder={t('findContact')}
         aria-label={t('findContact')}
         autocomplete="off"
+        disabled={readOnly}
         oninput={search}
         onkeydown={searchKey}
       />
@@ -442,14 +452,18 @@
     </section>
 
     <label class="inline">
-      <input type="checkbox" bind:checked={form.completed} />
+      <input type="checkbox" bind:checked={form.completed} disabled={readOnly} />
       {t('done')}
     </label>
     <footer>
-      <button type="button" class="danger" onclick={() => ondelete(card)}>{t('delete')}</button>
+      <button type="button" class="danger" disabled={readOnly} onclick={() => ondelete(card)}>
+        {t('delete')}
+      </button>
       <span class="spacer"></span>
       <button type="button" onclick={() => element.close()}>{t('cancel')}</button>
-      <button type="submit" class="primary" title="Ctrl+Enter">{t('save')}</button>
+      <button type="submit" class="primary" title="Ctrl+Enter" disabled={readOnly}>
+        {t('save')}
+      </button>
     </footer>
   </form>
 </dialog>

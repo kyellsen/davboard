@@ -197,7 +197,14 @@ def test_a_first_start_leads_from_sign_in_over_the_list_to_the_board(signed_out:
     assert status == 200
     assert lists == {
         "chosen": "",
-        "lists": [{"href": testserver.LIST_PATH, "name": "Tasks", "color": testserver.LIST_COLOUR}],
+        "lists": [
+            {
+                "href": testserver.LIST_PATH,
+                "name": "Tasks",
+                "color": testserver.LIST_COLOUR,
+                "read_only": False,
+            }
+        ],
     }
     status, answer = signed_out.call("PUT", "/api/list", {"href": "/demo/elsewhere/"})
     assert status != 200

@@ -308,14 +308,18 @@ impl Failure {
     #[must_use]
     pub fn code(&self) -> u8 {
         match self {
-            Failure::Board(BoardError::Server(_)) | Failure::Open(OpenError::Other(_)) => 1,
+            Failure::Board(BoardError::Server(_) | BoardError::Denied)
+            | Failure::Open(OpenError::Other(_)) => 1,
             Failure::Usage(_) => 2,
             Failure::Open(OpenError::NotSignedIn | OpenError::NoList) => 3,
             Failure::Open(OpenError::Keyring(_)) => 4,
             Failure::Board(BoardError::Conflict) => 5,
             Failure::NotFound(_) => 6,
             Failure::Board(
-                BoardError::Invalid(_) | BoardError::Repeating | BoardError::ChangedDates,
+                BoardError::Invalid(_)
+                | BoardError::Repeating
+                | BoardError::ChangedDates
+                | BoardError::ReadOnly,
             ) => 7,
         }
     }
@@ -371,6 +375,7 @@ pub async fn run(command: Command, session: &Arc<Session>) -> Done {
                         "href": list.href,
                         "name": list.name,
                         "color": list.color,
+                        "read_only": list.read_only,
                     })
                 })
                 .collect())

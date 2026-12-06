@@ -5,7 +5,9 @@ port over a temporary directory, from the locked environment (AGENTS.md,
 "Test tiers").
 """
 
+import re
 import socket
+import urllib.error
 from datetime import date
 
 import pytest
@@ -50,3 +52,37 @@ def test_the_environment_names_the_server_and_no_real_account() -> None:
     assert environment["DAVBOARD_URL"] == server.url
     assert environment["DAVBOARD_LIST"] == testserver.LIST_PATH
     assert environment["DAVBOARD_SETTINGS_DIR"].startswith(str(server.folder))
+
+
+@pytest.mark.integration
+def test_the_shared_list_is_read_by_the_demo_user_and_written_by_its_owner_alone() -> None:
+    name, calendar = samples.calendars(date(2027, 1, 30))[0]
+    privileges = '<propfind xmlns="DAV:"><prop><current-user-privilege-set/></prop></propfind>'
+    xml = {"Depth": "0", "Content-Type": "text/xml"}
+    shared, owner = testserver.SHARED_PATH, testserver.OWNER
+    with testserver.running() as server:
+        # Nobody but the owner makes it or writes it.
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            server.make_list(shared, "Shared", "#8a6d3b")
+        assert refused.value.code == 403
+        server.make_list(shared, "Shared", "#8a6d3b", user=owner)
+        server.put(name, calendar, shared, user=owner)
+        for write in (
+            lambda: server.put("other.ics", calendar, shared),
+            lambda: server.put(name, calendar, shared),
+            lambda: server.request("DELETE", f"{shared}{name}"),
+        ):
+            with pytest.raises(urllib.error.HTTPError) as refused:
+                write()
+            assert refused.value.code == 403
+
+        # The demo user reads it, and is told that reading is all.
+        assert "SUMMARY:" in server.request("GET", f"{shared}{name}").decode()
+        on_shared = server.request("PROPFIND", shared, privileges, **xml).decode()
+        on_own = server.request("PROPFIND", testserver.LIST_PATH, privileges, **xml).decode()
+
+    def granted(answer: str) -> set[str]:
+        return set(re.findall(r"<privilege>\s*<(?:\w+:)?([\w-]+)", answer))
+
+    assert granted(on_shared) == {"read", "read-free-busy"}
+    assert {"write", "write-content", "all"} <= granted(on_own)

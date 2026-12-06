@@ -77,6 +77,7 @@ const en = {
   language: 'Deutsch',
   shortcuts: 'Keyboard shortcuts',
   syncing: 'Fetching the current state…',
+  readOnly: 'This account may only read this list.',
   loadingList: 'Loading the task list…',
   loadFailed: 'The task list could not be loaded.',
   rename: 'Rename',
@@ -167,6 +168,7 @@ const en = {
   errInvalid: 'That is not possible: {detail}',
   errRepeating: 'A repeating task is completed in the tasks app, which moves it to its next date.',
   errChangedDates: 'This repeating task has changed single dates. Change it in the tasks app.',
+  errDenied: 'The server did not allow the change.',
   errServer: 'The server did not play along: {detail}',
   // ── Keyboard help ────────────────────────────────────────────────────
   keyboard: 'Keyboard',
@@ -266,6 +268,7 @@ const de: Messages = {
   language: 'English',
   shortcuts: 'Tastenkürzel',
   syncing: 'Aktueller Stand wird geholt…',
+  readOnly: 'Dieses Konto darf diese Liste nur lesen.',
   loadingList: 'Aufgabenliste wird geladen…',
   loadFailed: 'Die Aufgabenliste konnte nicht geladen werden.',
   rename: 'Umbenennen',
@@ -359,6 +362,7 @@ const de: Messages = {
     'Eine wiederkehrende Aufgabe wird in der Aufgaben-App erledigt, die sie auf den nächsten Termin setzt.',
   errChangedDates:
     'Bei dieser wiederkehrenden Aufgabe wurden einzelne Termine geändert. Ändere sie in der Aufgaben-App.',
+  errDenied: 'Der Server hat die Änderung nicht erlaubt.',
   errServer: 'Der Server hat nicht mitgespielt: {detail}',
   keyboard: 'Tastatur',
   kMove: 'Zwischen Aufgaben und Spalten bewegen',
