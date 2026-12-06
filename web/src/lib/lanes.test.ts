@@ -10,6 +10,7 @@ const card = (title: string, over: Partial<Card> = {}): Card => ({
   note: '',
   due: null,
   completed: false,
+  repeats: false,
   tags: [],
   contacts: [],
   sort: 0,

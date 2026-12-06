@@ -57,6 +57,10 @@ export function explain(error: unknown): string {
       return t('errSetup');
     case 'keyring':
       return t('keyringLead');
+    case 'repeating':
+      return t('errRepeating');
+    case 'changed_dates':
+      return t('errChangedDates');
     case 'invalid':
       return t('errInvalid', { detail: known.message });
     default:

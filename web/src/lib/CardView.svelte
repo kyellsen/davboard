@@ -130,11 +130,16 @@
   {#if card.note}
     <div class="note">{card.note.split('\n')[0]}</div>
   {/if}
-  {#if due || when || labels(card).length || card.contacts.length}
+  {#if due || when || card.repeats || labels(card).length || card.contacts.length}
     <div class="meta">
       {#if due}
         <span class="due {card.completed ? 'later' : due.state}">
           <Icon name="calendar" />{due.text}
+        </span>
+      {/if}
+      {#if card.repeats}
+        <span class="repeats" role="img" title={t('repeats')} aria-label={t('repeats')}>
+          <Icon name="repeat" />
         </span>
       {/if}
       {#if appointment && when}
@@ -281,6 +286,7 @@
   .due,
   .when,
   .who,
+  .repeats,
   .tag {
     display: inline-flex;
     align-items: center;

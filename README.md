@@ -85,6 +85,12 @@ it, and light and dark with it.
   that is sorted by hand; the choice is kept in this browser.
 - **Completed tasks stand below the open ones**, folded into "Completed (n)"
   at the foot of their column.
+- **A repeating task carries a ↻ mark** and is completed in your tasks app,
+  which moves it to its next date — completed on the board it would end
+  altogether, so the board refuses. It is edited and moved like any other
+  task, unless single dates of it were changed in another app: then the
+  board shows it and changes nothing of it. Deleting it deletes every
+  repetition.
 - **The sidebar** (the button left of the list's name) shows every task
   list of the account, in the colours the Nextcloud gives them.
 - **More columns than the window is wide:** the mouse wheel moves the board

@@ -50,6 +50,8 @@ export type Card = {
   /** `YYYY-MM-DD`, `…THH:MM:SSZ`, or `…THH:MM:SS` without a zone. */
   due: string | null;
   completed: boolean;
+  /** The task repeats; the board shows its series and does not complete it. */
+  repeats: boolean;
   tags: string[];
   /** The people the card is about. */
   contacts: ContactRef[];
@@ -124,12 +126,22 @@ export type TaskList = { href: string; name: string; color: string | null };
 
 /**
  * `conflict`: changed elsewhere, reload. `invalid`: a rule says no.
+ * `repeating`, `changed_dates`: a repeating task is not completed here, and
+ * one with changed single dates not changed at all.
  * `setup`: nobody is signed in or no list is chosen. `keyring`: it is locked.
  */
 export class ApiError extends Error {
   constructor(
     readonly kind:
-      'conflict' | 'invalid' | 'server' | 'forbidden' | 'network' | 'setup' | 'keyring',
+      | 'conflict'
+      | 'invalid'
+      | 'repeating'
+      | 'changed_dates'
+      | 'server'
+      | 'forbidden'
+      | 'network'
+      | 'setup'
+      | 'keyring',
     message: string,
   ) {
     super(message);

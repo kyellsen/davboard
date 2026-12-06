@@ -101,6 +101,9 @@ const en = {
   completed: 'Completed: {title}',
   reopened: 'Reopened: {title}',
   confirmDelete: 'Delete “{title}”? It is deleted on the server, for every device.',
+  confirmDeleteRepeating:
+    'Delete “{title}”? It repeats: every repetition is deleted, on the server, for every device.',
+  repeats: 'Repeats — it is completed in the tasks app, which moves it to its next date',
   confirmRemoveColumn:
     'Remove the column “{name}”? Its tasks keep their tag and their title and wait in “No column”.',
   confirmSignOut:
@@ -162,6 +165,8 @@ const en = {
   errForbidden: 'davboard was restarted. Reload this page.',
   errSetup: 'You are signed out. Sign in again.',
   errInvalid: 'That is not possible: {detail}',
+  errRepeating: 'A repeating task is completed in the tasks app, which moves it to its next date.',
+  errChangedDates: 'This repeating task has changed single dates. Change it in the tasks app.',
   errServer: 'The server did not play along: {detail}',
   // ── Keyboard help ────────────────────────────────────────────────────
   keyboard: 'Keyboard',
@@ -287,6 +292,10 @@ const de: Messages = {
   completed: 'Erledigt: {title}',
   reopened: 'Wieder offen: {title}',
   confirmDelete: '„{title}“ löschen? Die Aufgabe wird auf dem Server gelöscht, für jedes Gerät.',
+  confirmDeleteRepeating:
+    '„{title}“ löschen? Die Aufgabe wiederholt sich: Alle Wiederholungen werden gelöscht, auf dem Server, für jedes Gerät.',
+  repeats:
+    'Wiederholt sich – erledigt wird sie in der Aufgaben-App, die sie auf den nächsten Termin setzt',
   confirmRemoveColumn:
     'Die Spalte „{name}“ entfernen? Ihre Aufgaben behalten Schlagwort und Titel und warten unter „Ohne Spalte“.',
   confirmSignOut:
@@ -346,6 +355,10 @@ const de: Messages = {
   errForbidden: 'davboard wurde neu gestartet. Lade diese Seite neu.',
   errSetup: 'Du bist abgemeldet. Melde dich wieder an.',
   errInvalid: 'Das geht so nicht: {detail}',
+  errRepeating:
+    'Eine wiederkehrende Aufgabe wird in der Aufgaben-App erledigt, die sie auf den nächsten Termin setzt.',
+  errChangedDates:
+    'Bei dieser wiederkehrenden Aufgabe wurden einzelne Termine geändert. Ändere sie in der Aufgaben-App.',
   errServer: 'Der Server hat nicht mitgespielt: {detail}',
   keyboard: 'Tastatur',
   kMove: 'Zwischen Aufgaben und Spalten bewegen',

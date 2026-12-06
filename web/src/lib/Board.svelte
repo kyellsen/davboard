@@ -591,7 +591,9 @@
   }
 
   function remove(card: Card) {
-    if (!confirm(t('confirmDelete', { title: card.title }))) return;
+    // A repeating task is one entry on the server: all of its dates go.
+    const question = card.repeats ? 'confirmDeleteRepeating' : 'confirmDelete';
+    if (!confirm(t(question, { title: card.title }))) return;
     details = null;
     const href = card.href;
     void run(
@@ -619,6 +621,7 @@
             note: '',
             due: null,
             completed: false,
+            repeats: false,
             tags: [],
             contacts: [],
             sort: lastPlace(shown),
