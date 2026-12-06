@@ -68,6 +68,11 @@ was set, and 0.3.0 is still being added to. What is open is in
 - A lane scrolls as one, so shown completed cards no longer squeeze the open
   ones.
 - A menu is solid; the cards behind it no longer show through.
+- A first word in capitals is a stage only when it names a column.
+  `PV Anlage planen` or `DHL Paket abholen` used to get `PV` or `DHL` written
+  into its tags on every load, lose every other column's tag and stand in
+  "No column"; now the tags decide and nothing is written. Such a word is
+  still offered as a new column. Tags written before stay.
 
 ## 0.2.0 — 2026-12-05
 

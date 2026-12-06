@@ -1,14 +1,21 @@
 //! The stage rules: which column a task stands in, and what a move writes.
 //!
 //! A column is a tag. The title can name the stage too, as its first word in
-//! capitals (`ANGEBOT Müller Weide`) — the one carrier every client shows and
-//! edits, Apple Reminders included. Where both speak, the title wins:
+//! capitals when that word names a column (`ANGEBOT Müller Weide`) — the one
+//! carrier every client shows and edits, Apple Reminders included. Where both
+//! speak, the title wins:
 //!
-//! 1. A title that starts with a keyword: that word is the stage. Tags that
-//!    do not name it yet are made to: its tag goes in, every other column's
-//!    tag goes out.
+//! 1. A title that starts with a column's keyword: that column is the stage.
+//!    Tags that do not name it yet are made to: its tag goes in, every other
+//!    column's tag goes out.
 //! 2. Otherwise the first tag that is a column decides.
 //! 3. Otherwise the task stands in the catch-all column.
+//!
+//! A first word in capitals that names no column (`PV Anlage planen`, `DHL
+//! Paket abholen`) is no keyword: the tags decide, and nothing is written for
+//! that word. It may be an abbreviation, and a tag written for it would be a
+//! change nobody asked for, on every list that is opened. It becomes a
+//! keyword once a column of that name exists; the board offers it as one.
 //!
 //! A column's tag is taken from a task only when the task changes its stage:
 //! by a drag, or by a first word retyped on another device, which shows as a
@@ -60,21 +67,23 @@ impl Rule {
         }
     }
 
-    /// The stage keyword of a title as this rule reads it: under `tags`
-    /// there is none, whatever the title starts with.
+    /// The stage keyword of a title as this rule reads it: its first word in
+    /// capitals, where that word names one of `columns`. Under `tags` there
+    /// is none, whatever the title starts with.
     #[must_use]
-    pub fn keyword(self, title: &str) -> Option<&str> {
+    pub fn keyword<'t>(self, title: &'t str, columns: &[String]) -> Option<&'t str> {
         match self {
-            Rule::Title => keyword(title),
+            Rule::Title => capitals(title).filter(|word| column_of(columns, word).is_some()),
             Rule::Tags => None,
         }
     }
 }
 
-/// The stage keyword of a title: its first word, when that word is at least
-/// two letters and all of them upper case.
+/// The first word of a title, when that word is at least two letters and all
+/// of them upper case. It is a stage keyword only where it names a column
+/// (`Rule::keyword`).
 #[must_use]
-pub fn keyword(title: &str) -> Option<&str> {
+pub fn capitals(title: &str) -> Option<&str> {
     let word = title.split_whitespace().next()?;
     let letters = word.chars().count();
     (letters >= 2 && word.chars().all(|c| c.is_alphabetic() && c.is_uppercase())).then_some(word)
@@ -85,7 +94,7 @@ pub fn keyword(title: &str) -> Option<&str> {
 #[must_use]
 pub fn is_column_name(name: &str) -> bool {
     let upper = name.to_uppercase();
-    keyword(&upper) == Some(upper.as_str())
+    capitals(&upper) == Some(upper.as_str())
 }
 
 /// The keyword a column gives a title: its name in capitals.
@@ -121,19 +130,20 @@ pub fn resolve(rule: Rule, title: &str, tags: &[String], columns: &[String]) -> 
             .cloned();
         return Stage { column, tags: None };
     }
-    let Some(word) = keyword(title) else {
+    let Some(column) = rule
+        .keyword(title, columns)
+        .and_then(|word| column_of(columns, word))
+    else {
         let column = tags.iter().find_map(|tag| column_of(columns, tag)).cloned();
         return Stage { column, tags: None };
     };
-    let column = column_of(columns, word).cloned();
-    let stage_tag = column.clone().unwrap_or_else(|| word.to_owned());
-    let wanted = if tags.iter().any(|tag| same(tag, &stage_tag)) {
-        spelled(tags, &stage_tag)
+    let wanted = if tags.iter().any(|tag| same(tag, column)) {
+        spelled(tags, column)
     } else {
-        with_stage(tags, columns, Some(&stage_tag))
+        with_stage(tags, columns, Some(column))
     };
     Stage {
-        column,
+        column: Some(column.clone()),
         tags: (wanted != tags).then_some(wanted),
     }
 }
@@ -187,8 +197,8 @@ pub enum MoveError {
 
 /// Moves a task into `target` (`None`: the catch-all column).
 ///
-/// A first word in capitals that names no column is not taken for a stage
-/// here: it stays, and the column's keyword goes in front of it. Replacing it
+/// A first word in capitals that names no column is no keyword: it stays,
+/// and the column's keyword goes in front of it. Replacing it
 /// would delete a word the user wrote (`PV Anlage prüfen`). Under the `tags`
 /// rule the title is left as it is.
 pub fn move_to(
@@ -202,7 +212,7 @@ pub fn move_to(
     if rule == Rule::Tags {
         return Ok(Move { tags, title: None });
     }
-    let stage_word = keyword(title).filter(|word| column_of(columns, word).is_some());
+    let stage_word = rule.keyword(title, columns);
     let title = match (target.map(column_keyword), stage_word) {
         (Some(wanted), Some(word)) if wanted == word => None,
         (Some(wanted), Some(word)) => Some(title.replacen(word, &wanted, 1)),
@@ -224,7 +234,9 @@ pub fn move_to(
 /// carries neither.
 #[must_use]
 pub fn rename(rule: Rule, title: &str, tags: &[String], from: &str, to: &str) -> Option<Move> {
-    let word = rule.keyword(title).filter(|word| same(word, from));
+    let word = rule
+        .keyword(title, &[from.to_owned()])
+        .filter(|word| same(word, from));
     let tagged = tags.iter().any(|tag| same(tag, from));
     if word.is_none() && !tagged {
         return None;
@@ -278,16 +290,27 @@ mod tests {
     }
 
     #[test]
-    fn a_keyword_is_a_first_word_of_two_or_more_capital_letters() {
+    fn capitals_are_a_first_word_of_two_or_more_capital_letters() {
+        assert_eq!(capitals("ANGEBOT Müller Weide"), Some("ANGEBOT"));
+        assert_eq!(capitals("  PRÜFEN Linde"), Some("PRÜFEN"));
+        assert_eq!(capitals("OK"), Some("OK"));
+        assert_eq!(capitals("Angebot Müller"), None);
+        assert_eq!(capitals("A Müller"), None);
+        assert_eq!(capitals("ANGEBOT: Müller"), None);
+        assert_eq!(capitals("A4 Papier"), None);
+        assert_eq!(capitals("Müller ANGEBOT"), None);
+        assert_eq!(capitals(""), None);
+    }
+
+    #[test]
+    fn a_keyword_is_a_first_word_in_capitals_that_names_a_column() {
+        let keyword = |title| Rule::Title.keyword(title, &columns());
         assert_eq!(keyword("ANGEBOT Müller Weide"), Some("ANGEBOT"));
-        assert_eq!(keyword("  PRÜFEN Linde"), Some("PRÜFEN"));
-        assert_eq!(keyword("OK"), Some("OK"));
+        // The column is spelled "Termin"; its keyword is still in capitals.
+        assert_eq!(keyword("TERMIN Müller"), Some("TERMIN"));
+        assert_eq!(keyword("PV Anlage planen"), None);
+        assert_eq!(keyword("TÜV Auto"), None);
         assert_eq!(keyword("Angebot Müller"), None);
-        assert_eq!(keyword("A Müller"), None);
-        assert_eq!(keyword("ANGEBOT: Müller"), None);
-        assert_eq!(keyword("A4 Papier"), None);
-        assert_eq!(keyword("Müller ANGEBOT"), None);
-        assert_eq!(keyword(""), None);
     }
 
     #[test]
@@ -348,10 +371,33 @@ mod tests {
     }
 
     #[test]
-    fn rule_1_a_keyword_without_a_column_is_tagged_and_waits_in_the_catch_all() {
-        let stage = resolve("RECHNUNG Müller", &strings(&["ANGEBOT"]), &columns());
-        assert_eq!(stage.column, None);
-        assert_eq!(stage.tags, Some(strings(&["RECHNUNG"])));
+    fn capitals_that_name_no_column_are_no_keyword_and_the_tags_decide() {
+        // An abbreviation in front, a column's tag behind: the tag places the
+        // card, nothing is written, and no column's tag leaves it.
+        for title in [
+            "PV Anlage planen",
+            "DHL Paket abholen",
+            "TÜV Auto",
+            "RECHNUNG Müller",
+        ] {
+            let stage = resolve(title, &strings(&["Privat", "ANGEBOT"]), &columns());
+            assert_eq!(stage.column.as_deref(), Some("ANGEBOT"), "{title:?}");
+            assert_eq!(stage.tags, None, "{title:?}");
+        }
+        // Without such a tag: the catch-all, and still nothing to write.
+        let stage = resolve("ZZ davboard Probe", &[], &columns());
+        assert_eq!(
+            stage,
+            Stage {
+                column: None,
+                tags: None
+            }
+        );
+        // Once a column of that name exists, the word is its keyword.
+        let with_pv = strings(&["ANFRAGE", "PV"]);
+        let stage = resolve("PV Anlage planen", &strings(&["ANFRAGE"]), &with_pv);
+        assert_eq!(stage.column.as_deref(), Some("PV"));
+        assert_eq!(stage.tags, Some(strings(&["PV"])));
     }
 
     #[test]
@@ -511,8 +557,11 @@ mod tests {
             Rule::Title
         );
         assert_eq!(Rule::Tags.name(), "tags");
-        assert_eq!(Rule::Title.keyword("ANGEBOT Müller"), Some("ANGEBOT"));
-        assert_eq!(Rule::Tags.keyword("ANGEBOT Müller"), None);
+        assert_eq!(
+            Rule::Title.keyword("ANGEBOT Müller", &columns()),
+            Some("ANGEBOT")
+        );
+        assert_eq!(Rule::Tags.keyword("ANGEBOT Müller", &columns()), None);
     }
 
     #[test]

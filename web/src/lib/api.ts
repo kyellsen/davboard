@@ -60,7 +60,7 @@ export type Card = {
   modified: string;
   /** The column the stage rules put the card in; null is the catch-all. */
   column: string | null;
-  /** The stage keyword the title starts with; always null under the `tags` rule. */
+  /** The column the title names with its first word in capitals; always null under the `tags` rule. */
   keyword: string | null;
 };
 

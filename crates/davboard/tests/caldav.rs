@@ -531,12 +531,22 @@ async fn the_stage_rules_place_cards_and_loading_writes_only_what_rule_1_demands
             "SUMMARY:TERMIN Lorenzen\nSTATUS:COMPLETED\nCOMPLETED:20261201T080000Z",
         )
         .await;
+    // An abbreviation in front of a title tagged for a column.
+    let abbreviated = server
+        .put("f", "SUMMARY:PV Anlage planen\nCATEGORIES:ANGEBOT,Privat")
+        .await;
     let etag = |href: &str| {
         let href = href.to_owned();
         let dav = server.dav();
         async move { dav.fetch(&href).await.unwrap().etag }
     };
-    let untouched = [etag(&tagged).await, etag(&plain).await, etag(&done).await];
+    let untouched = [
+        etag(&tagged).await,
+        etag(&plain).await,
+        etag(&done).await,
+        etag(&unknown).await,
+        etag(&abbreviated).await,
+    ];
 
     let mut board = server.board(&["ANFRAGE", "ANGEBOT"]);
     let view = board.load().await.unwrap();
@@ -554,29 +564,33 @@ async fn the_stage_rules_place_cards_and_loading_writes_only_what_rule_1_demands
             .data
             .contains("CATEGORIES:ANGEBOT,Privat")
     );
-    // Rule 1 without a column: tagged, in the catch-all, offered as a column.
+    // A first word in capitals that names no column is no keyword: nothing
+    // is written for it, and it is offered as a column all the same.
     let card_d = card(&view, "RECHNUNG Schmidt");
     assert_eq!(card_d.column, None);
-    assert_eq!(card_d.task.tags, ["RECHNUNG"]);
-    assert!(
-        server
-            .dav()
-            .fetch(&unknown)
-            .await
-            .unwrap()
-            .data
-            .contains("CATEGORIES:RECHNUNG")
-    );
-    // Rule 2: a tag that is a column decides; rule 3: the catch-all.
+    assert_eq!(card_d.keyword, None);
+    assert_eq!(card_d.task.tags, Vec::<String>::new());
+    // Rule 2 then, even behind such a word: the tag decides, and stays.
+    let card_f = card(&view, "PV Anlage planen");
+    assert_eq!(card_f.column.as_deref(), Some("ANGEBOT"));
+    assert_eq!(card_f.keyword, None);
+    assert_eq!(card_f.task.tags, ["ANGEBOT", "Privat"]);
     assert_eq!(
         card(&view, "Thomsen Fichte").column.as_deref(),
         Some("ANFRAGE")
     );
+    // Rule 3: the catch-all.
     assert_eq!(card(&view, "Säge warten").column, None);
-    assert_eq!(view.suggestions, ["Privat", "RECHNUNG", "Werkstatt"]);
+    assert_eq!(view.suggestions, ["Privat", "PV", "RECHNUNG", "Werkstatt"]);
     // Tasks that needed nothing, and the completed one, were not written.
     assert_eq!(
-        [etag(&tagged).await, etag(&plain).await, etag(&done).await],
+        [
+            etag(&tagged).await,
+            etag(&plain).await,
+            etag(&done).await,
+            etag(&unknown).await,
+            etag(&abbreviated).await,
+        ],
         untouched
     );
 
@@ -961,9 +975,8 @@ async fn a_load_writes_only_what_rule_1_demands_and_a_second_load_writes_nothing
     drop(server.board(&COLUMNS));
 
     proxy.board(&server).load().await.unwrap();
-    let mut written = vec![other_column.clone(), no_column.clone()];
-    written.sort();
-    assert_eq!(proxy.puts(), written);
+    // A first word in capitals that names no column asks for no write.
+    assert_eq!(proxy.puts(), std::slice::from_ref(&other_column));
 
     // A second load, in a later second than the first: a re-stamp would
     // show as a new LAST-MODIFIED, and any write at all as a PUT.

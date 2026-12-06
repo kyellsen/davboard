@@ -159,3 +159,25 @@ cargo test -p davboard --test caldav mirroring_write
 cargo test -p davboard --test caldav forbids
 cargo test -p davboard --test caldav never_answers
 ```
+
+## 2026-12-06 — Any word in capitals was taken for a stage and written into the tags
+
+Found twice: by the test audit, and on Kyell's real list, where a test card
+titled `ZZ davboard …` came back tagged `ZZ`. Under the `title` rule every
+first word of two or more capital letters was a stage keyword. A load wrote
+it into the tags, took every other column's tag out, and the card stood in
+"No column" even where a tag named a column: `PV Anlage planen` tagged
+`ANGEBOT` lost `ANGEBOT` and got `PV`. That is a write nobody asked for, on
+every list of the account that is opened, and an abbreviation is the common
+case, not the rare one.
+
+A first word in capitals is now a keyword only when it names one of the
+list's columns (ARCHITECTURE.md §5). Otherwise the tags decide and nothing
+is written; the word is offered as a column, computed when the view is
+read, so a stage typed on the phone still becomes a column without a write.
+Tags the old rule wrote stay. The proof:
+
+```bash
+cargo test -p davboard --lib capitals
+cargo test -p davboard --test caldav stage_rules
+```

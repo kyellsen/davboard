@@ -256,8 +256,10 @@ def test_an_appointment_is_made_for_a_card_and_deleted_again(cli: Cli) -> None:
 
 
 def test_columns_are_changed_from_the_command_line(cli: Cli) -> None:
+    # A first word in capitals that names no column is offered as one.
+    assert "RECHNUNG" in cli.ok("columns")["suggestions"]
     assert cli.ok("columns", "add", "RECHNUNG")["columns"] == [*COLUMNS, "RECHNUNG"]
-    # RECHNUNG was a keyword without a column; now its card stands in it.
+    # RECHNUNG named no column and was no keyword; now its card stands in it.
     assert [card["title"] for card in cli.ok("cards", "--column", "RECHNUNG")["cards"]] == [
         "RECHNUNG Schmidt Kronenpflege"
     ]

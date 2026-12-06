@@ -55,14 +55,16 @@ davboard cards                    # every open card, with its column
 davboard cards --column ANGEBOT   # one column (the name's case does not matter)
 davboard cards --no-column        # what stands in no column
 davboard cards --all              # completed cards too
-davboard columns                  # the columns in order, and tags that could become one
+davboard columns                  # the columns in order, and tags or first words in capitals that could become one
 davboard stage-rule               # where this list reads a card's column from: title or tags
 ```
 
 A card: `uid` (its id for every other command), `title`, `note`, `due`
 (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`, or null), `completed`, `repeats`
 (true for a repeating task, see "Repeating tasks"), `tags`,
-`contacts` (`name`, `href`), `column` (null: no column), `keyword` (always
+`contacts` (`name`, `href`), `column` (null: no column), `keyword` (the
+column's name in capitals that the title starts with, which the board shows
+the title without; null where the first word names no column, and always
 null under the `tags` rule),
 `modified` (the last change, UTC), `etag`. Cards come in the list's manual
 order, completed ones after the open ones.
@@ -177,9 +179,10 @@ the answer of `cards`, `columns` and `stage-rule` says which.
 
 Under `title`:
 
-1. A title that **starts with a word in capitals** names its stage itself:
-   `ANGEBOT Müller Weide` stands in ANGEBOT.
-2. Otherwise the card's **tag** decides.
+1. A title that **starts with a column's name in capitals** names its stage
+   itself: `ANGEBOT Müller Weide` stands in ANGEBOT.
+2. Otherwise the card's **tag** decides — also behind a first word in
+   capitals that names no column (`PV Anlage planen`): that is just a word.
 3. Otherwise it stands in **no column**.
 
 A move writes the stage into the card: `move --column ANGEBOT` puts

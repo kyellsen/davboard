@@ -43,7 +43,9 @@ pub struct Card {
     /// The column the stage rules put it in; `None` is the catch-all.
     pub column: Option<String>,
     /// The stage keyword its title starts with, if any, as the list's stage
-    /// rule reads it: under `tags` there is none, and the title shows whole.
+    /// rule reads it: a first word in capitals that names a column. The page
+    /// shows the title without it; under `tags` there is none, and the title
+    /// shows whole.
     pub keyword: Option<String>,
 }
 
@@ -55,8 +57,9 @@ pub struct View {
     pub columns: Vec<String>,
     /// Where this list reads a task's stage from.
     pub stage_rule: Rule,
-    /// Tags of open tasks that could be a column and are none yet, the most
-    /// used first.
+    /// What could be a column and is none yet, the most used first: tags of
+    /// open tasks, and under the `title` rule the first words in capitals of
+    /// their titles.
     pub suggestions: Vec<String>,
     /// Every task, in manual order.
     pub cards: Vec<Card>,
@@ -248,11 +251,7 @@ impl Board {
         // Created in a column, the card is put there like a dragged one —
         // unless its title names a column itself, which wins (rule 1). Under
         // the `tags` rule a title names nothing.
-        let names_column = stage::resolve(rule, &title, &tags, columns)
-            .column
-            .is_some()
-            && rule.keyword(&title).is_some();
-        if !names_column {
+        if rule.keyword(&title, columns).is_none() {
             let placed = stage::move_to(rule, &title, &tags, columns, new.column.as_deref())?;
             tags = placed.tags;
             title = placed.title.unwrap_or(title);
@@ -801,7 +800,10 @@ impl Board {
                     href: resource.href.clone(),
                     etag: resource.etag.clone(),
                     column: layout.resolve(&task).column,
-                    keyword: layout.rule.keyword(&task.title).map(str::to_owned),
+                    keyword: layout
+                        .rule
+                        .keyword(&task.title, &layout.columns)
+                        .map(str::to_owned),
                     task,
                 })
             })
@@ -825,20 +827,29 @@ impl Board {
     fn view(&self, layout: Layout) -> View {
         let cards = self.cards(&layout);
         let Layout { columns, rule } = layout;
+        // A word in capitals that names no column is offered too, so that a
+        // stage typed on the phone becomes a column without a write.
         let mut counts: Vec<(String, usize)> = Vec::new();
-        for tag in cards
-            .iter()
-            .filter(|c| !c.task.completed)
-            .flat_map(|c| &c.task.tags)
-        {
-            let known = |name: &String| name.to_lowercase() == tag.to_lowercase();
-            // Only what can be a column is offered as one.
-            if columns.iter().any(known) || !stage::is_column_name(tag) {
-                continue;
-            }
-            match counts.iter_mut().find(|(name, _)| known(name)) {
-                Some((_, count)) => *count += 1,
-                None => counts.push((tag.clone(), 1)),
+        for card in cards.iter().filter(|c| !c.task.completed) {
+            let capitals = match rule {
+                Rule::Title => stage::capitals(&card.task.title),
+                Rule::Tags => None,
+            };
+            let mut named: Vec<&str> = Vec::new();
+            for word in card.task.tags.iter().map(String::as_str).chain(capitals) {
+                let known = |name: &str| name.to_lowercase() == word.to_lowercase();
+                // Only what can be a column is offered as one, once per task.
+                if columns.iter().any(|c| known(c))
+                    || !stage::is_column_name(word)
+                    || named.iter().any(|n| known(n))
+                {
+                    continue;
+                }
+                named.push(word);
+                match counts.iter_mut().find(|(name, _)| known(name)) {
+                    Some((_, count)) => *count += 1,
+                    None => counts.push((word.to_owned(), 1)),
+                }
             }
         }
         counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));

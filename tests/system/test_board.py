@@ -29,8 +29,10 @@ def test_the_board_serves_the_list_in_its_columns(board: Board) -> None:
     assert by_title["ANFRAGE Kita Sonnenweg Spielplatz"] == "ANFRAGE"
     # Rule 2, the tag: no keyword in the title.
     assert by_title["Baumkataster Friedhof ergänzen"] == "TERMIN"
-    # Rule 3, the catch-all: RECHNUNG is a keyword but no column.
+    # Rule 3, the catch-all: RECHNUNG is in capitals but names no column, so
+    # it is no keyword, and loading wrote no tag for it.
     assert by_title["RECHNUNG Schmidt Kronenpflege"] is None
+    assert board.card("RECHNUNG Schmidt Kronenpflege")["tags"] == []
     assert by_title["Seilprüfung dokumentieren"] is None
 
 

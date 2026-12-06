@@ -195,10 +195,10 @@ Works in every app, also on a phone that shows no tags — a title is the one
 field every client shows and edits. The price: a drag rewrites the first
 word.
 
-- A title that **starts with a word in capitals** names its stage itself:
-  `ANGEBOT Müller Weide` stands in the column ANGEBOT, and the board adds the
-  tag to match. This is the way to move a task from the phone: retype the
-  first word.
+- A title that **starts with a column's name in capitals** names its stage
+  itself: `ANGEBOT Müller Weide` stands in the column ANGEBOT, and the board
+  adds the tag to match. This is the way to move a task from the phone:
+  retype the first word.
 - Otherwise the task's **tag** decides.
 - Otherwise it stands in **No column**.
 
@@ -216,11 +216,11 @@ by a drag, or by a retyped first word. Making a column out of a tag that is
 in use changes no task: a card whose title names another column stays there
 and keeps the tag as a label.
 
-Any first word of two or more capital letters counts — `PV Anlage prüfen`
-reads as stage `PV`. With no column of that name the card stands in
-**No column** and gets the tag `PV`. Dragged into ANGEBOT it becomes
-`ANGEBOT PV Anlage prüfen`: a word in capitals that names no column is never
-taken away.
+A first word in capitals that names no column is just a word: `PV Anlage
+prüfen` stands where its tags put it, and the board writes nothing for
+`PV`. It is offered as a new column; once the column exists, the card
+stands in it. Dragged into ANGEBOT it becomes `ANGEBOT PV Anlage prüfen`: a
+word in capitals that names no column is never taken away.
 
 ### Tags only
 
