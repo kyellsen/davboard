@@ -11,7 +11,7 @@
     type TaskList,
   } from './api';
   import { noteChips, personChips } from './chips';
-  import { fromFields, toFields } from './due';
+  import { fromFields, label as dueLabel, toFields } from './due';
   import { label as eventLabel } from './events';
   import { explain, language, t } from './i18n.svelte';
   import Icon from './Icon.svelte';
@@ -28,6 +28,11 @@
     calendar: string | null;
     /** The account may only read the list: the task is shown and not changed. */
     readOnly?: boolean;
+    /**
+     * What was typed here and lost a race: laid over the card as it is now,
+     * so that Save sends what still differs from that and nothing else.
+     */
+    kept?: Changes | null;
     onedit: (card: Card, changes: Changes) => void;
     ondelete: (card: Card) => void;
     onclose: () => void;
@@ -42,6 +47,7 @@
     events,
     calendar,
     readOnly = false,
+    kept = null,
     onedit,
     ondelete,
     onclose,
@@ -58,7 +64,29 @@
     ...toFields(card.due),
     completed: card.completed,
   }));
-  let form = $state({ ...initial });
+  const draft = untrack(() => kept);
+  let form = $state({
+    ...initial,
+    ...(draft?.title === undefined ? {} : { title: draft.title }),
+    ...(draft?.note === undefined ? {} : { note: draft.note }),
+    ...(draft?.tags === undefined ? {} : { tags: draft.tags.join(', ') }),
+    ...(draft?.due === undefined ? {} : toFields(draft.due || null)),
+    ...(draft?.completed === undefined ? {} : { completed: draft.completed }),
+  });
+  /** What the fields that were typed in hold now, beside the sentence that the task changed. */
+  const heldNow = untrack(() => {
+    if (!draft) return [];
+    const none = '–';
+    const now: [keyof Changes, string, string][] = [
+      ['title', t('title'), card.title],
+      ['note', t('note'), card.note || none],
+      ['due', t('due'), dueLabel(card.due, new Date(), language.current)?.text ?? none],
+      ['tags', t('tags'), card.tags.join(', ') || none],
+      ['contacts', t('contacts'), card.contacts.map((c) => c.name).join(', ') || none],
+      ['completed', t('done'), card.completed ? '✓' : none],
+    ];
+    return now.filter(([key]) => draft[key] !== undefined).map(([, name, value]) => [name, value]);
+  });
   let element: HTMLDialogElement;
 
   onMount(() => element.showModal());
@@ -74,7 +102,9 @@
   // form. The address book itself is only read.
 
   const linkedAtOpen = untrack(() => JSON.stringify(card.contacts));
-  let contacts = $state<ContactRef[]>(untrack(() => card.contacts.map((c) => ({ ...c }))));
+  let contacts = $state<ContactRef[]>(
+    untrack(() => (kept?.contacts ?? card.contacts).map((c) => ({ ...c }))),
+  );
   /** The people picked in this dialog: the board does not know them yet. */
   let picked = $state<Record<string, Person>>({});
   const personOf = (contact: ContactRef) => people[contact.href] ?? picked[contact.href];
@@ -235,6 +265,15 @@
   <form onsubmit={save}>
     <h2>{t('editTask')}</h2>
     {#if readOnly}<p class="hint">{t('readOnly')}</p>{/if}
+    {#if heldNow.length}
+      <div class="kept" role="alert">
+        <p>{t('keptChanges')}</p>
+        <dl>
+          {#each heldNow as [name, value] (name)}<dt>{name}</dt>
+            <dd>{value}</dd>{/each}
+        </dl>
+      </div>
+    {/if}
     <label>
       {t('title')}
       <!-- svelte-ignore a11y_autofocus -->
@@ -631,6 +670,28 @@
   }
   .hint.problem {
     color: var(--danger);
+  }
+  .kept {
+    color: var(--danger);
+    font-size: 0.86rem;
+  }
+  .kept p {
+    margin: 0 0 0.3rem;
+  }
+  .kept dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.15rem 0.6rem;
+    margin: 0;
+    color: var(--text);
+  }
+  .kept dt {
+    color: var(--muted);
+  }
+  .kept dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
   }
   .plan {
     display: grid;

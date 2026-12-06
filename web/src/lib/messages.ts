@@ -175,6 +175,11 @@ const en = {
   // ── Errors ───────────────────────────────────────────────────────────
   errConflict: 'This changed elsewhere in the meantime — the board was reloaded. Try again.',
   errNetwork: 'davboard is not running any more. Start it again, then reload this page.',
+  // A change that lost a race keeps what was typed (CardView, CardDialog).
+  keptTitle:
+    'This changed elsewhere in the meantime; it now reads “{title}”. Enter saves your text over it, Esc drops it.',
+  keptChanges:
+    'This changed elsewhere in the meantime. Below is what the fields you changed hold now; Save writes yours over it, Esc drops them.',
   errForbidden: 'davboard was restarted. Reload this page.',
   errSetup: 'You are signed out. Sign in again.',
   errInvalid: 'That is not possible: {detail}',
@@ -379,6 +384,10 @@ const de: Messages = {
   errConflict:
     'Das wurde inzwischen woanders geändert – das Board wurde neu geladen. Versuche es noch einmal.',
   errNetwork: 'davboard läuft nicht mehr. Starte es neu und lade dann diese Seite neu.',
+  keptTitle:
+    'Das wurde inzwischen woanders geändert; dort steht jetzt „{title}“. Enter speichert deinen Text darüber, Esc verwirft ihn.',
+  keptChanges:
+    'Das wurde inzwischen woanders geändert. Darunter steht der neue Stand der Felder, die du geändert hast; Speichern schreibt deine darüber, Esc verwirft sie.',
   errForbidden: 'davboard wurde neu gestartet. Lade diese Seite neu.',
   errSetup: 'Du bist abgemeldet. Melde dich wieder an.',
   errInvalid: 'Das geht so nicht: {detail}',

@@ -118,7 +118,9 @@ focus again, the board loads what another device changed — unless you are
 in the middle of something: dragging, typing, a dialog or a menu open. `r`
 or the ↻ beside the filter loads it at any time. If a task
 changed elsewhere since the board loaded it, your change is refused, the
-board reloads and says so — nothing is overwritten.
+board reloads and says so — nothing is overwritten. What you typed stays in
+its field or dialog; save again to write it over the new version, or press
+Esc to drop it.
 
 ## People, appointments and links
 

@@ -118,8 +118,6 @@ What limits the board today. Each item waits for someone who needs it.
   dates were changed is not changed at all (ARCHITECTURE.md §11).
 - **Moving or renaming an appointment on the board.** It is made and
   deleted there and changed in the calendar (ARCHITECTURE.md §10).
-- **Keeping what was typed when a change lost a race.** The page says that
-  the task changed elsewhere and loads it again; the typed text is gone.
 - **The board on the phone.** The page fits a phone, but davboard serves it
   on `127.0.0.1` of the computer it runs on. Beyond that it needs a machine
   that is always on, a listening address behind the same guards

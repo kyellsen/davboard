@@ -19,6 +19,8 @@
     events: Appointment[];
     /** The title is being typed in place. */
     typing: boolean;
+    /** What was typed and lost a race: the field shows it, and says what the task reads now. */
+    kept?: string | null;
     /** The account may only read the list: the card is not completed here. */
     locked?: boolean;
     ontoggle: () => void;
@@ -34,6 +36,7 @@
     people,
     events,
     typing,
+    kept = null,
     locked = false,
     ontoggle,
     onsave,
@@ -130,11 +133,14 @@
     <textarea
       class="title-edit"
       rows="1"
-      value={card.title}
+      value={kept ?? card.title}
       aria-label={t('title')}
       use:field
       onkeydown={keydown}
       onblur={blur}></textarea>
+    {#if kept !== null}
+      <p class="kept" role="alert">{t('keptTitle', { title: card.title })}</p>
+    {/if}
   {:else}
     <div class="title">
       {#if keyword}<span class="keyword">{keyword}</span>{/if}{rest}
@@ -255,6 +261,12 @@
     border-radius: calc(var(--radius-control) - 3px);
     background: var(--field);
     resize: none;
+  }
+  .kept {
+    margin: 0.45rem 0 0;
+    color: var(--danger);
+    font-size: 0.8em;
+    line-height: 1.35;
   }
   /* A small label in front of the title. An inline block, so that the line
      through a completed title passes it by instead of crossing it at a height

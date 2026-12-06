@@ -86,6 +86,13 @@
   let details = $state.raw<Card | null>(null);
   /** The card whose title is being typed in place. */
   let typing = $state<string | null>(null);
+  /**
+   * What was typed and lost a race (ARCHITECTURE.md §4): the title in the
+   * field that stays open, the changes in the dialog that stays open. Gone
+   * with the next save, or with Esc.
+   */
+  let keptTitle = $state<string | null>(null);
+  let keptChanges = $state.raw<{ href: string; changes: Changes } | null>(null);
   let help = $state(false);
   let menu = $state(false);
   /** The lane whose sort menu is open. */
@@ -239,11 +246,17 @@
    * Runs one API call after those already on their way; the board it answers
    * with replaces the page's. `patch` is what the page shows in the meantime —
    * the card already retitled, completed, in its new place — and it is taken
-   * back when the server refuses.
+   * back when the server refuses. `keep` runs after a conflict, on the board
+   * as it is now, and puts back what was typed; where it can, the page says
+   * so there instead of in a toast.
    */
   let lastUnread = '';
 
-  function run(call: () => Promise<View>, patch?: (view: View) => View): Promise<boolean> {
+  function run(
+    call: () => Promise<View>,
+    patch?: (view: View) => View,
+    keep?: () => boolean,
+  ): Promise<boolean> {
     pending += 1;
     if (patch) {
       patches.push(patch);
@@ -265,17 +278,19 @@
           onlost();
           return false;
         }
-        say(explain(error), 'error');
         if (kind === 'conflict') {
           try {
             show(await api.load());
           } catch {
             paint();
           }
+          rebuild();
+          if (!keep?.()) say(explain(error), 'error');
         } else {
+          say(explain(error), 'error');
           paint();
+          rebuild();
         }
-        rebuild();
         return false;
       } finally {
         pending -= 1;
@@ -311,6 +326,8 @@
     flipped = [];
     filter = '';
     typing = null;
+    keptTitle = null;
+    keptChanges = null;
     cursor = { lane: 0, href: null };
   }
 
@@ -654,6 +671,7 @@
     const question = card.repeats ? 'confirmDeleteRepeating' : 'confirmDelete';
     if (!confirm(t(question, { title: card.title }))) return;
     details = null;
+    keptChanges = null;
     const href = card.href;
     void run(
       () => api.remove(latest(href)),
@@ -694,18 +712,33 @@
     );
   }
 
+  /**
+   * Nothing else has been opened since the write was sent, and the card is
+   * still on the board: what was typed can go back where it was typed.
+   */
+  const free = (href: string) =>
+    typing === null && details === null && !help && !menu && cardAt(href) !== null;
+
   function retitle(card: Card, title: string) {
     typing = null;
+    keptTitle = null;
     const href = card.href;
     void run(
       () => api.edit(latest(href), { title }),
       withCard(href, (c) => ({ ...c, title, keyword: null })),
+      () => {
+        if (!free(href)) return false;
+        keptTitle = title;
+        typing = href;
+        return true;
+      },
     );
     refocus();
   }
 
   function edit(card: Card, changes: Changes) {
     details = null;
+    keptChanges = null;
     const href = card.href;
     const { due, ...rest } = changes;
     void run(
@@ -715,6 +748,12 @@
         ...rest,
         ...(due === undefined ? {} : { due: due || null }),
       })),
+      () => {
+        if (!free(href)) return false;
+        keptChanges = { href, changes };
+        details = cardAt(href);
+        return true;
+      },
     );
     refocus();
   }
@@ -752,6 +791,7 @@
   function startTyping(card: Card) {
     if (frozen || isGhost(card.href)) return;
     typing = card.href;
+    keptTitle = null;
   }
 
   /** A click on a card types in it; on its date and tags it opens the details. */
@@ -1130,11 +1170,13 @@
     people={view?.people ?? {}}
     events={view?.events[card.uid] ?? []}
     typing={typing === card.href}
+    kept={typing === card.href ? keptTitle : null}
     locked={readOnly}
     ontoggle={() => toggle(card)}
     onsave={(title) => retitle(card, title)}
     oncancel={() => {
       typing = null;
+      keptTitle = null;
       refocus();
     }}
     ondetails={() => (details = cardAt(card.href))}
@@ -1527,12 +1569,14 @@
     events={view?.events[details.uid] ?? []}
     calendar={view?.calendar ?? null}
     {readOnly}
+    kept={keptChanges?.href === details.href ? keptChanges.changes : null}
     onedit={edit}
     ondelete={remove}
     onschedule={schedule}
     onunschedule={unschedule}
     onclose={() => {
       details = null;
+      keptChanges = null;
       refocus();
     }}
   />

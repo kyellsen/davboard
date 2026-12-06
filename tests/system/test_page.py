@@ -310,28 +310,95 @@ def test_coming_back_while_a_title_is_typed_keeps_it_and_loads_nothing(
     expect(card(page, "Seilprüfung am Freitag")).to_have_count(0)
 
 
-def test_a_change_made_elsewhere_is_said_and_kept(page: Page, board: Board) -> None:
-    """Another device retitled the task; the page's own edit must not overwrite that."""
+def test_a_title_that_lost_a_race_stays_typed_and_is_saved_again_knowingly(
+    page: Page, board: Board
+) -> None:
+    """Another device changed the task; the page's own edit must not overwrite that.
+
+    The typed title stays in its field beside the sentence that the task
+    changed elsewhere; Enter then writes it over the new version, and the
+    other device's note stays.
+    """
     href = board.card("Seilprüfung dokumentieren")["href"]
-    retitled = (
+    changed = (
         board.caldav.request("GET", href)
         .decode()
-        .replace("SUMMARY:Seilprüfung dokumentieren", "SUMMARY:Seilprüfung am Freitag")
+        .replace(
+            "SUMMARY:Seilprüfung dokumentieren",
+            "SUMMARY:Seilprüfung am Freitag\r\nDESCRIPTION:Leiter mitbringen",
+        )
     )
     # Straight to Radicale, behind the page's back.
-    board.caldav.request("PUT", href, retitled, **{"Content-Type": "text/calendar"})
+    board.caldav.request("PUT", href, changed, **{"Content-Type": "text/calendar"})
     foreign = board.caldav.request("GET", href)
     assert "SUMMARY:Seilprüfung am Freitag" in foreign.decode()
+    title = page.get_by_role("textbox", name="Title", exact=True)
 
     card(page, "Seilprüfung dokumentieren").get_by_text("Seilprüfung dokumentieren").click()
     page.keyboard.type(" und ablegen")
     with answered(page, "PATCH", "/tasks"):
         page.keyboard.press("Enter")
 
-    expect(page.get_by_role("alert").filter(has_text="changed elsewhere")).to_be_visible()
-    expect(card(page, "Seilprüfung am Freitag")).to_be_visible()
-    expect(card(page, "und ablegen")).to_have_count(0)
+    said = page.get_by_role("alert").filter(has_text="changed elsewhere")
+    expect(said).to_be_visible()
+    expect(said).to_contain_text("Seilprüfung am Freitag")
+    expect(title).to_have_value("Seilprüfung dokumentieren und ablegen")
+    expect(title).to_be_focused()
     assert board.caldav.request("GET", href) == foreign
+
+    with answered(page, "PATCH", "/tasks"):
+        page.keyboard.press("Enter")
+
+    task = held(board)["Seilprüfung dokumentieren und ablegen"]
+    assert task["DESCRIPTION"] == "Leiter mitbringen"
+    assert "Seilprüfung am Freitag" not in held(board)
+    expect(said).to_have_count(0)
+    expect(card(page, "Seilprüfung dokumentieren und ablegen")).to_be_visible()
+
+
+def test_changes_in_the_dialog_that_lost_a_race_stay_and_only_they_are_saved(
+    page: Page, board: Board
+) -> None:
+    dialog = page.locator("dialog")
+    note = dialog.get_by_role("textbox", name="Note", exact=True)
+    card(page, "Kettensäge zur Wartung").get_by_role("button", name="Details", exact=True).click()
+    note.fill("Kette schärfen")
+    retitle_elsewhere(board, "Kettensäge zur Wartung", "Kettensäge abholen")
+
+    with answered(page, "PATCH", "/tasks"):
+        dialog.get_by_role("button", name="Save", exact=True).click()
+
+    said = dialog.get_by_role("alert").filter(has_text="changed elsewhere")
+    expect(said).to_be_visible()
+    expect(note).to_have_value("Kette schärfen")
+    # The title was not typed in: the field shows the new one.
+    expect(dialog.get_by_role("textbox", name="Title", exact=True)).to_have_value(
+        "Kettensäge abholen"
+    )
+    assert "DESCRIPTION" not in held(board)["Kettensäge abholen"]
+
+    with answered(page, "PATCH", "/tasks"):
+        dialog.get_by_role("button", name="Save", exact=True).click()
+
+    expect(dialog).to_have_count(0)
+    assert held(board)["Kettensäge abholen"]["DESCRIPTION"] == "Kette schärfen"
+
+
+def test_esc_drops_a_title_that_lost_a_race(page: Page, board: Board) -> None:
+    title = page.get_by_role("textbox", name="Title", exact=True)
+    retitle_elsewhere(board, "Seilprüfung dokumentieren", "Seilprüfung am Freitag")
+    card(page, "Seilprüfung dokumentieren").get_by_text("Seilprüfung dokumentieren").click()
+    page.keyboard.type(" und ablegen")
+    with answered(page, "PATCH", "/tasks"):
+        page.keyboard.press("Enter")
+    expect(title).to_have_value("Seilprüfung dokumentieren und ablegen")
+
+    page.keyboard.press("Escape")
+
+    expect(title).to_be_hidden()
+    expect(page.get_by_role("alert").filter(has_text="changed elsewhere")).to_have_count(0)
+    expect(card(page, "Seilprüfung am Freitag")).to_be_visible()
+    assert "Seilprüfung am Freitag" in held(board)
 
 
 def colour_held(board: Board, path: str) -> str:
