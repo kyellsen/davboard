@@ -59,15 +59,16 @@ demo: web
 [group('plumbing')]
 setup-local: web
 
-# The browser is Playwright's own Chromium, kept in ~/.cache/ms-playwright;
-# installing it again does nothing. On a distribution Playwright has no build
+# The browser is Playwright's headless Chromium alone (--only-shell: about
+# 130 MB instead of 700), kept in ~/.cache/ms-playwright; installing it again
+# does nothing. On a distribution Playwright has no build
 # for, it warns on every call that it takes Ubuntu's -- that build runs.
 
 # The system tier drives the built binary, and its page in a headless Chromium
 [group('plumbing')]
 test-system-local: web
     cargo build --quiet --locked
-    uv run playwright install chromium
+    uv run playwright install --only-shell chromium
 
 # web/dist/ is a build artefact, like target/
 [group('plumbing')]

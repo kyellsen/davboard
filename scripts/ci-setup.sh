@@ -16,4 +16,4 @@ command -v cargo-deny >/dev/null || cargo install --locked cargo-deny@0.22.3
 # libraries it needs on the runner (sudo, apt). Locally `just test-system`
 # installs the browser alone (local.just, `test-system-local`). This builds
 # the venv, which the workflow's next step then finds in place.
-uv run --locked playwright install --with-deps chromium
+uv run --locked playwright install --with-deps --only-shell chromium
