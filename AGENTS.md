@@ -79,9 +79,9 @@ nowhere else. Nothing in it is needed to use the board.
   **Why:** one place to change the look, and a text outside the file is one
   the other language never gets.
 - **A change to the page is driven in a browser before it is called done**:
-  `just demo`, then mouse and keyboard.
-  **Why:** no test covers the page, and both drag bugs so far passed a green
-  gate (LOGBOOK.md, 2026-12-05).
+  `just demo`, then mouse and keyboard — the six gestures of
+  `tests/system/test_page.py` excepted, which `just test-system` drives.
+  **Why:** nothing else on the page has a test (LOGBOOK.md, 2026-12-05).
 - **A change a user of the board or the command notices gets its line in
   `CHANGELOG.md`**, under the version in `crates/davboard/Cargo.toml`, in the
   same commit.
@@ -159,7 +159,7 @@ changes the project's own places above and leaves the template's files alone.
 | `scripts/dist.sh`, `scripts/publish.sh` | The release archive of one target (`just dist`), and the GitHub release of a tag (`docs/development/release.md`) |
 | `scripts/launch.sh` | Runs the app from the checkout, rebuilding when it moved on |
 | `src/davboard/` | The throwaway CalDAV server and the demo's sample tasks |
-| `tests/` | Python tiers: samples (unit), the test server (integration), the built binary's page and command line end to end (system) |
+| `tests/` | Python tiers: samples (unit), the test server (integration), the built binary end to end — its routes, its command line, and six gestures on its page in a headless Chromium (system) |
 | `local.just` | The app's recipes: `run`, `build`, `demo`, `web`, `dist` |
 | `scripts/` | Template-owned, except the three above, `project_checks.py` and `ci-setup.sh` |
 | `LOGBOOK.md` | Dated incidents — what went wrong, how it was diagnosed |
