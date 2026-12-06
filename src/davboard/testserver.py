@@ -13,9 +13,9 @@ import threading
 import time
 import urllib.request
 from base64 import b64encode
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from radicale import config as radicale_config
@@ -93,6 +93,9 @@ class Server:
 
     url: str
     folder: Path
+    # Stops the server before the block ends, as a server that goes away
+    # does; the block's end then has nothing left to stop.
+    stop: Callable[[], None] = field(default=lambda: None, repr=False, compare=False)
 
     def environment(self) -> dict[str, str]:
         """The board's configuration for this server, as environment variables."""
@@ -179,14 +182,18 @@ def running(port: int = 0) -> Generator[Server]:
             target=radicale_server.serve, args=(configuration, stop_reader), daemon=True
         )
         thread.start()
-        server = Server(url=f"http://127.0.0.1:{port}/", folder=Path(folder))
+
+        def stop() -> None:
+            stop_writer.close()
+            thread.join(timeout=5)
+
+        server = Server(url=f"http://127.0.0.1:{port}/", folder=Path(folder), stop=stop)
         try:
             wait_until_listening(port)
             server.make_list(LIST_PATH, LIST_NAME, LIST_COLOUR)
             yield server
         finally:
-            stop_writer.close()
-            thread.join(timeout=5)
+            stop()
             stop_reader.close()
 
 

@@ -59,6 +59,9 @@ was set, and 0.3.0 is still being added to. What is open is in
 
 ### Fixed
 
+- A reload on coming back to the window that fails keeps the cards and
+  says why once, as `r` does; while the server stays away, coming back
+  again says nothing more. It used to say it on every return.
 - What was typed survives a change made elsewhere in the meantime: the
   title stays in its field and the card's dialog stays open, beside the
   sentence that the task changed and what it holds now. Enter or Save then

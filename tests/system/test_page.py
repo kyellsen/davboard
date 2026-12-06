@@ -290,6 +290,34 @@ def test_the_board_reloads_when_its_window_gets_the_focus_back(page: Page, board
     expect(card(page, "Seilprüfung dokumentieren")).to_have_count(0)
 
 
+def test_coming_back_while_the_server_is_away_keeps_the_cards_and_says_it_once(
+    page: Page, board: Board
+) -> None:
+    """It said the failure again on every return to the window."""
+    # The drag library keeps an empty alert of its own on the page.
+    failure = page.get_by_role("alert").filter(has_text="server")
+    open_cards = cards(page, "No column")
+    expect(open_cards).to_have_count(3)
+    board.caldav.stop()
+    page.wait_for_timeout(QUIET)
+
+    with answered(page, "GET", "/board"):
+        come_back(page)
+
+    expect(failure).to_be_visible()
+    said = failure.inner_text()
+    assert said
+    # An error stays on the screen for nine seconds (`say` in Board.svelte).
+    expect(failure).to_be_hidden(timeout=12000)
+    with answered(page, "GET", "/board"):
+        come_back(page)
+    # Time for the toast to come, if it did.
+    page.wait_for_timeout(500)
+
+    expect(page.get_by_text(said)).to_have_count(0)
+    expect(open_cards).to_have_count(3)
+
+
 def test_coming_back_while_a_title_is_typed_keeps_it_and_loads_nothing(
     page: Page, board: Board
 ) -> None:

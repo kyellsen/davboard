@@ -248,14 +248,17 @@
    * the card already retitled, completed, in its new place — and it is taken
    * back when the server refuses. `keep` runs after a conflict, on the board
    * as it is now, and puts back what was typed; where it can, the page says
-   * so there instead of in a toast.
+   * so there instead of in a toast. `quiet`: a failure already said since the
+   * last answer is not said again.
    */
   let lastUnread = '';
+  /** What the last failure said, until the server answers again. */
+  let lastFailure = '';
 
   function run(
     call: () => Promise<View>,
     patch?: (view: View) => View,
-    keep?: () => boolean,
+    { keep, quiet = false }: { keep?: () => boolean; quiet?: boolean } = {},
   ): Promise<boolean> {
     pending += 1;
     if (patch) {
@@ -269,6 +272,7 @@
       try {
         const answer = await call();
         settle();
+        lastFailure = '';
         show(answer);
         return true;
       } catch (error) {
@@ -287,7 +291,9 @@
           rebuild();
           if (!keep?.()) say(explain(error), 'error');
         } else {
-          say(explain(error), 'error');
+          const text = explain(error);
+          if (!quiet || text !== lastFailure) say(text, 'error');
+          lastFailure = text;
           paint();
           rebuild();
         }
@@ -303,9 +309,10 @@
   /** When the board last asked the server for the list. */
   let loadedAt = 0;
 
-  const reload = () => {
+  /** Loads the list; `quiet` does not say a failure that was said already. */
+  const reload = (quiet = false) => {
     loadedAt = Date.now();
-    return run(api.load);
+    return run(api.load, undefined, { quiet });
   };
 
   async function fetchLists() {
@@ -726,11 +733,13 @@
     void run(
       () => api.edit(latest(href), { title }),
       withCard(href, (c) => ({ ...c, title, keyword: null })),
-      () => {
-        if (!free(href)) return false;
-        keptTitle = title;
-        typing = href;
-        return true;
+      {
+        keep: () => {
+          if (!free(href)) return false;
+          keptTitle = title;
+          typing = href;
+          return true;
+        },
       },
     );
     refocus();
@@ -748,11 +757,13 @@
         ...rest,
         ...(due === undefined ? {} : { due: due || null }),
       })),
-      () => {
-        if (!free(href)) return false;
-        keptChanges = { href, changes };
-        details = cardAt(href);
-        return true;
+      {
+        keep: () => {
+          if (!free(href)) return false;
+          keptChanges = { href, changes };
+          details = cardAt(href);
+          return true;
+        },
       },
     );
     refocus();
@@ -973,7 +984,9 @@
   /**
    * The window has the focus again, or the tab is visible again: the board
    * reloads as `r` does, without saying so — but only when nothing is in
-   * progress and the last load is more than `QUIET` ago. No timer reloads a
+   * progress and the last load is more than `QUIET` ago. A failure is said
+   * as `r` says it, once: while the server stays away, coming back again
+   * keeps the cards and says nothing more. No timer reloads a
    * board that is just looked at: one that rebuilds under the pointer is a
    * fault of its own.
    */
@@ -995,7 +1008,7 @@
       pending > 0;
     if (busy) return;
     void fetchLists();
-    void reload();
+    void reload(true);
   }
 
   /** The pointer let go, or the window lost it: what arrived meanwhile is shown. */
