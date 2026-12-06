@@ -9,7 +9,7 @@ include_rust: true
 include_typst: false
 include_vision_roadmap: true
 include_web: true
-license: none
+license: MIT
 project_kind: app
 project_name: davboard
 python_version: '3.15'

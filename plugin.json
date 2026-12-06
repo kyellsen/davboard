@@ -4,5 +4,6 @@
   "author": {
     "name": "Kyell Jensen"
   },
-  "repository": "https://github.com/kyellsen/davboard"
+  "repository": "https://github.com/kyellsen/davboard",
+  "license": "MIT"
 }

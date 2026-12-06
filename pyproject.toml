@@ -6,6 +6,8 @@ authors = [
     { name = "Kyell Jensen" }
 ]
 requires-python = ">=3.15"
+license = "MIT"
+license-files = ["LICENSE"]
 # The Python package is the throwaway CalDAV server the tests and the demo
 # run against (src/davboard/); the app itself is the Rust crate. It needs
 # nothing at run time beyond Radicale, which is a development dependency.
