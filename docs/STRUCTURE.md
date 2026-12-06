@@ -14,6 +14,10 @@ This file says only where documentation goes **in this repository**.
 |---|---|
 | `ARCHITECTURE.md` | Why the app is built this way: the decisions and the measurements behind them. What the code does stays in each module's opening comment |
 | `VISION.md`, `ROADMAP.md` | Why the project exists; what is not built and not yet verified |
+| `CHANGELOG.md` | What changed for a user of the board or the command, version by version. What is open stays in `ROADMAP.md` |
+| `SECURITY.md` | What counts as a vulnerability and where to report one. The promises themselves stay in `ARCHITECTURE.md` §2 and §7 |
+| `LICENSE` | The licence text; `deny.toml` names the licences a dependency of the binary may carry |
+| `docs/images/board.png` | The README's picture: the board of `just demo` in a 1600×900 window, English, light. Taken again when the board looks different |
 
 ## 1. Developer guidelines (`docs/development/`)
 

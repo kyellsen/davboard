@@ -8,6 +8,8 @@ writes every change straight back to the server. It keeps no database of its
 own; what it stores is who is signed in, and which tags are columns of which
 list, in which order.
 
+![The board on the demo's task list: a sidebar with two lists, and the columns No column, ANFRAGE, ANGEBOT and TERMIN with their cards](docs/images/board.png)
+
 **Author:** Kyell Jensen
 
 ## Connect your task list
@@ -203,6 +205,9 @@ The menu (⋯) holds the rest: language, light and dark, signing out.
 - `local.just` — the app's recipes
 - [ARCHITECTURE.md](ARCHITECTURE.md) — why it is built this way
 - [ROADMAP.md](ROADMAP.md) — what is not built, and what is not yet verified
+- [CHANGELOG.md](CHANGELOG.md) — what changed, version by version
+- [SECURITY.md](SECURITY.md) — what counts as a vulnerability, and where to
+  report one
 
 ## Quality checks
 
@@ -212,3 +217,8 @@ just check    # the static gate: Python, Rust, web
 just test     # unit + integration, Radicale included
 just ci       # the gate and every tier, the end-to-end run included
 ```
+
+## Licence
+
+[MIT](LICENSE). davboard is an independent project, not affiliated with or
+endorsed by Nextcloud GmbH; "Nextcloud" is their trademark.

@@ -82,6 +82,11 @@ nowhere else. Nothing in it is needed to use the board.
   `just demo`, then mouse and keyboard.
   **Why:** no test covers the page, and both drag bugs so far passed a green
   gate (LOGBOOK.md, 2026-12-05).
+- **A change a user of the board or the command notices gets its line in
+  `CHANGELOG.md`**, under the version in `crates/davboard/Cargo.toml`, in the
+  same commit.
+  **Why:** the commit log says what each commit did; someone asking what
+  changed between two versions has only that file.
 
 ## 2b. Deviations from the template
 
@@ -121,6 +126,11 @@ update overwrites them: this project's own recipes go into `local.just` — its
 own steps inside a verb into the hooks there (`setup-local`, `fix-local`,
 `test-<tier>-local`, `nuke-local`, named in `justfile`) —, its own gate stages
 into `scripts/project_checks.py`, its CI runner setup into `scripts/ci-setup.sh`.
+
+`just update-template` runs on the maintainer's machine only: the template is
+a private repository at the path `.copier-answers.yml` records. A contributor
+changes the project's own places above and leaves the template's files alone.
+**Why:** an edit to a template-owned file is gone with the next update.
 
 ## 4. Conventions
 

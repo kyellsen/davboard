@@ -1,0 +1,70 @@
+# Changelog
+
+What changed for someone who uses the board or the command, version by
+version. The version is the one in `crates/davboard/Cargo.toml`. No version
+has been tagged or released yet: a date below is the day the version number
+was set, and 0.3.0 is still being added to. What is open is in
+[ROADMAP.md](ROADMAP.md).
+
+## 0.3.0 — unreleased
+
+### Added
+
+- Every task list of the account in a sidebar, each with its own columns.
+- A click on a card types in its title; the line at the foot of a column
+  stays open for the next task.
+- Each column sorts by hand, by due date, by title or by last change;
+  completed tasks stand below the open ones, folded.
+- A layout for a phone-sized window.
+- A board wider than the window moves by wheel, by grabbing its ground, by
+  arrows at the edges, and under a card held near an edge.
+
+### Changed
+
+- Switching the list asks the server once, and the overview of the lists
+  three times.
+- The project is under the MIT licence.
+
+### Fixed
+
+- A card dropped anywhere on a lane lands in that lane; on an empty column it
+  used to fall back into its old one.
+- Making a column out of a tag in use no longer takes that tag from cards in
+  other columns: a column's tag leaves a task only when the task changes its
+  stage.
+- A card no longer repeats its column's keyword in front of the title.
+- A lane scrolls as one, so shown completed cards no longer squeeze the open
+  ones.
+- A menu is solid; the cards behind it no longer show through.
+
+## 0.2.0 — 2026-12-05
+
+### Added
+
+- Signing in on the board: a Nextcloud signs the user in on its own page and
+  hands the board an app password of its own; any other CalDAV server takes
+  address, user name and app password.
+- The access is kept in the system keyring and nowhere else; signing out
+  revokes it on the Nextcloud.
+- Every operation of the page as a command that answers in JSON, with an exit
+  code per kind of failure, and a skill that tells an AI agent how to use it.
+- German and English, light and dark.
+- `scripts/launch.sh`, which builds the release binary when the checkout
+  moved on, and an application icon.
+
+### Changed
+
+- A drag into a column writes the column's keyword in front of the title and
+  sets its tag.
+- **Breaking:** `DAVBOARD_URL`, `DAVBOARD_USER` and `DAVBOARD_LIST` in `.env`
+  no longer configure the board, and the recipes `login`, `logout` and `lists`
+  are gone. Sign in on the board; `davboard lists` and `davboard use` choose
+  the list.
+
+## 0.1.0 — 2026-12-05
+
+### Added
+
+- A kanban board on one CalDAV task list: columns from tags and from the first
+  word of a title, creating, editing, completing and deleting tasks, drag and
+  keyboard, and writes the server refuses when the task changed elsewhere.
