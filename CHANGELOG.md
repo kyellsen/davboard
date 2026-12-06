@@ -105,6 +105,10 @@ was set, and 0.3.0 is still being added to. What is open is in
   device and shown after `r`, or back after the filter is cleared — drags
   at the first attempt, and so does a new column. After a switch of the
   list, the keyboard reaches the cards in "No column" at once.
+- A title, note or tag line the board rewrites keeps its `LANGUAGE` and
+  other parameters another app gave it; only an `ALTREP` of the old text
+  goes. A title or note set to what it already says is no longer written
+  at all.
 
 ## 0.2.0 — 2026-12-05
 

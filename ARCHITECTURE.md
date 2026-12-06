@@ -110,6 +110,23 @@ is how Apple Reminders writes a due date. Every other line goes back byte for
 byte, folds included. `SEQUENCE` is left alone: it counts revisions for
 scheduling, and a task list has none.
 
+**A text line the board rewrites keeps its parameters** (decided
+2026-12-06, `set_text` in `task.rs`). Where `SUMMARY`, `DESCRIPTION` or
+`CATEGORIES` gets a new value, `LANGUAGE` and every parameter the board does
+not know — an `X-` one or any other — stay as written; `ALTREP` goes, because
+it points at another form of the old value (RFC 5545, 3.2.1) and would
+contradict the new one. A line set to the value it has stays as received,
+`ALTREP` included. **Why:** checked before the change, every rewrite dropped
+the parameters, and a line set to its own value was rewritten without them —
+a write for nothing that cost another client its `LANGUAGE`.
+
+**`DUE` is written as the board writes it** (decided 2026-12-06): a date, or
+a UTC date-time, whatever the line said before. A due time in a `TZID` comes
+back in UTC, and the `VTIMEZONE` it named stays in the object, unused.
+**Why:** both are valid iCalendar and every client reads a UTC instant; an
+unused `VTIMEZONE` harms nothing, and keeping the zone would put its rules on
+the write path.
+
 **Measured, 2026-12-05:** both iCalendar crates that were tried rebuild the
 object on output and change lines nobody asked them to touch. On a task as
 Apple Reminders writes it (`crates/davboard/tests/data/apple_reminder.ics`):

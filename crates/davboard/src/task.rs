@@ -261,6 +261,21 @@ fn contact_line(contact: &ContactRef) -> Result<(String, String), Invalid> {
     Ok((format!("ALTREP=\"{href}\""), ical::escape(name)))
 }
 
+/// Sets the text property `name` to `value`, keeping the parameters of the
+/// line it replaces: all of them where the value stays — the line is then
+/// left as received — and all but `ALTREP` where it changes. `LANGUAGE` and
+/// any parameter the board does not know go on describing the line;
+/// `ALTREP` points at another form of the old value (RFC 5545, 3.2.1) and
+/// would contradict the new one.
+fn set_text(item: &mut Item, name: &str, value: &str) {
+    let params = match item.first(name) {
+        Some((params, old)) if old == value => params,
+        Some((params, _)) => ical::without_param(&params, "ALTREP"),
+        None => String::new(),
+    };
+    item.set(name, &params, value);
+}
+
 /// Applies `changes` to `item`; true when the item differs afterwards.
 pub fn apply(item: &mut Item, changes: &Changes, now: &str) -> Result<bool, Invalid> {
     let before = item.logical_lines();
@@ -269,13 +284,13 @@ pub fn apply(item: &mut Item, changes: &Changes, now: &str) -> Result<bool, Inva
         if title.is_empty() {
             return Err(Invalid("a task needs a title".into()));
         }
-        item.set("SUMMARY", "", &ical::escape(title));
+        set_text(item, "SUMMARY", &ical::escape(title));
     }
     if let Some(note) = &changes.note {
         if note.trim().is_empty() {
             item.remove("DESCRIPTION");
         } else {
-            item.set("DESCRIPTION", "", &ical::escape(note.trim_end()));
+            set_text(item, "DESCRIPTION", &ical::escape(note.trim_end()));
         }
     }
     if let Some(due) = &changes.due {
@@ -304,7 +319,7 @@ pub fn apply(item: &mut Item, changes: &Changes, now: &str) -> Result<bool, Inva
         if tags.is_empty() {
             item.remove("CATEGORIES");
         } else {
-            item.set("CATEGORIES", "", &tags.join(","));
+            set_text(item, "CATEGORIES", &tags.join(","));
         }
     }
     if let Some(contacts) = &changes.contacts {
@@ -586,6 +601,97 @@ mod tests {
         };
         assert!(apply(&mut item, &none, NOW).unwrap());
         assert_eq!(item.all("CONTACT"), Vec::<String>::new());
+    }
+
+    /// Applies `changes` to a task of these lines; its own lines afterwards.
+    fn written(body: &str, changes: &Changes) -> Vec<String> {
+        let mut item = todo(body);
+        apply(&mut item, changes, NOW).unwrap();
+        item.logical_lines()
+    }
+
+    #[test]
+    fn a_text_line_the_board_rewrites_keeps_its_language_and_unknown_parameters() {
+        let title = Changes {
+            title: Some("Linde fällen".into()),
+            ..Changes::default()
+        };
+        let lines = written(
+            "UID:1\nSUMMARY;LANGUAGE=de;X-FOO=\"a;b\":Linde prüfen",
+            &title,
+        );
+        assert!(lines.contains(&"SUMMARY;LANGUAGE=de;X-FOO=\"a;b\":Linde fällen".to_owned()));
+
+        let note = Changes {
+            note: Some("Hund an der Leine".into()),
+            ..Changes::default()
+        };
+        let lines = written("UID:1\nDESCRIPTION;X-ORIGIN=phone;LANGUAGE=de:Hund", &note);
+        assert!(
+            lines.contains(&"DESCRIPTION;X-ORIGIN=phone;LANGUAGE=de:Hund an der Leine".to_owned())
+        );
+
+        let tags = Changes {
+            tags: Some(vec!["ANGEBOT".into(), "Garten".into()]),
+            ..Changes::default()
+        };
+        let lines = written("UID:1\nCATEGORIES;LANGUAGE=de:ANFRAGE,Garten", &tags);
+        assert!(lines.contains(&"CATEGORIES;LANGUAGE=de:ANGEBOT,Garten".to_owned()));
+    }
+
+    #[test]
+    fn an_altrep_goes_with_the_value_it_was_another_form_of() {
+        let note = Changes {
+            note: Some("Neue Notiz".into()),
+            ..Changes::default()
+        };
+        let lines = written(
+            "UID:1\nDESCRIPTION;ALTREP=\"cid:part1@example.org\";LANGUAGE=de:Alte Notiz",
+            &note,
+        );
+        assert!(lines.contains(&"DESCRIPTION;LANGUAGE=de:Neue Notiz".to_owned()));
+        let title = Changes {
+            title: Some("Neu".into()),
+            ..Changes::default()
+        };
+        let lines = written(
+            "UID:1\nSUMMARY;ALTREP=\"https://example.org/a\":Alt",
+            &title,
+        );
+        assert!(lines.contains(&"SUMMARY:Neu".to_owned()));
+    }
+
+    #[test]
+    fn a_text_line_set_to_the_value_it_has_stays_as_it_was_parameters_and_all() {
+        let body = "UID:1\nSUMMARY;LANGUAGE=de;ALTREP=\"cid:x\":Linde\n\
+                    DESCRIPTION;ALTREP=\"cid:y\":Hund\nCATEGORIES;X-A=1:ANFRAGE";
+        let mut item = todo(body);
+        let same = Changes {
+            title: Some("Linde".into()),
+            note: Some("Hund".into()),
+            tags: Some(vec!["ANFRAGE".into()]),
+            ..Changes::default()
+        };
+        assert_eq!(apply(&mut item, &same, NOW), Ok(false));
+        assert_eq!(item, todo(body));
+    }
+
+    #[test]
+    fn a_due_date_is_written_as_the_board_writes_it_and_its_time_zone_stays() {
+        // Decided (ARCHITECTURE.md §3): a date, or a UTC date-time. The
+        // VTIMEZONE the old value named stays where it is, unused.
+        let mut item = apple();
+        let instant = Changes {
+            due: Some("2026-12-24T07:30Z".into()),
+            ..Changes::default()
+        };
+        apply(&mut item, &instant, NOW).unwrap();
+        assert_eq!(item.all("DUE"), ["DUE:20261224T073000Z"]);
+        assert_eq!(item.all("DTSTART"), ["DTSTART:20261224T073000Z"]);
+        assert!(
+            item.to_string()
+                .contains("BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\n")
+        );
     }
 
     #[test]

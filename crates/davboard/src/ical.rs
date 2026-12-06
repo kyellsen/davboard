@@ -329,10 +329,9 @@ pub fn split(logical: &str) -> Prop<'_> {
     }
 }
 
-/// The value of the parameter `name` in a property's parameter text, without
-/// its quotes; parameter names compare without regard to case.
-#[must_use]
-pub fn param(params: &str, name: &str) -> Option<String> {
+/// The parameters of a property's parameter text, each as written, split at
+/// the semicolons outside quotes.
+fn params_of(params: &str) -> Vec<&str> {
     let mut quoted = false;
     let mut start = 0;
     let mut parts = Vec::new();
@@ -347,11 +346,35 @@ pub fn param(params: &str, name: &str) -> Option<String> {
         }
     }
     parts.push(&params[start..]);
-    parts.into_iter().find_map(|part| {
-        let (key, value) = part.split_once('=')?;
-        key.eq_ignore_ascii_case(name)
-            .then(|| value.trim_matches('"').to_owned())
-    })
+    parts
+}
+
+/// Whether a parameter as written is called `name`, without regard to case.
+fn is_param(part: &str, name: &str) -> bool {
+    part.split_once('=')
+        .is_some_and(|(key, _)| key.eq_ignore_ascii_case(name))
+}
+
+/// The value of the parameter `name` in a property's parameter text, without
+/// its quotes; parameter names compare without regard to case.
+#[must_use]
+pub fn param(params: &str, name: &str) -> Option<String> {
+    params_of(params)
+        .into_iter()
+        .find(|part| is_param(part, name))
+        .and_then(|part| part.split_once('='))
+        .map(|(_, value)| value.trim_matches('"').to_owned())
+}
+
+/// A property's parameter text without the parameter `name`; every other
+/// parameter stays as written, in its place.
+#[must_use]
+pub fn without_param(params: &str, name: &str) -> String {
+    params_of(params)
+        .into_iter()
+        .filter(|part| !part.is_empty() && !is_param(part, name))
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 /// Joins the physical lines of a folded content line.
@@ -694,5 +717,8 @@ mod tests {
         );
         assert_eq!(param(params, "CN").as_deref(), Some("a;b"));
         assert_eq!(param(params, "TZID"), None);
+        assert_eq!(without_param(params, "altrep"), "CN=\"a;b\";X=1");
+        assert_eq!(without_param("ALTREP=\"cid:x\"", "ALTREP"), "");
+        assert_eq!(without_param("", "ALTREP"), "");
     }
 }
