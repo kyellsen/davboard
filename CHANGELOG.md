@@ -45,6 +45,8 @@ was set, and 0.3.0 is still being added to. What is open is in
 - The button that shows and hides the lists keeps its place at the top
   left: the bar runs across the window above the lists, so two clicks
   without moving the mouse close and open them again.
+- The header's menu is the settings menu: a gear, named "Settings", holding
+  completed cards, theme, language, the keys and the account.
 - A first word in capitals is offered as a column from three letters on:
   `PV` or `OK` in front of a title is no longer suggested. Tags in use are
   offered whatever their length, and a column of two letters can still be

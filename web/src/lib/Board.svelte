@@ -1334,12 +1334,12 @@
       <button
         class="icon-button"
         onclick={() => (menu = !menu)}
-        title={t('menu')}
-        aria-label={t('menu')}
+        title={t('settings')}
+        aria-label={t('settings')}
         aria-haspopup="menu"
         aria-expanded={menu}
       >
-        <Icon name="more" />
+        <Icon name="gear" />
       </button>
       {#if menu}
         <div class="menu glass" role="menu">

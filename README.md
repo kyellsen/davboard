@@ -63,15 +63,16 @@ name. Your browser opens the board, and on the first start it asks two things:
 
 That is all. The access is kept in the system's keyring (KWallet, GNOME
 Keyring, the macOS Keychain, the Windows Credential Manager) — never in a
-file — so the next start goes straight to the board. *Sign out* in the menu
-forgets it on this computer and revokes it on the Nextcloud. Started while it
-already runs, davboard opens the running board in the browser.
+file — so the next start goes straight to the board. *Sign out* in the
+settings menu forgets it on this computer and revokes it on the Nextcloud.
+Started while it already runs, davboard opens the running board in the
+browser.
 
 For a CalDAV server that is no Nextcloud, choose *Another CalDAV server* and
 enter its address, your user name and an app password you made for davboard.
 
-The board is in English or German, following your browser; the menu switches
-it, and light and dark with it.
+The board is in English or German, following your browser; the settings menu
+(the gear) switches it, and light and dark with it.
 
 ## Working on the board
 
@@ -266,7 +267,8 @@ Columns stay one word of letters, so a list can be switched back.
 | `F2` | rename the column |
 | `?` | this list, in the board |
 
-The menu (⋯) holds the rest: language, light and dark, signing out.
+The settings menu (the gear) holds the rest: completed cards, light and
+dark, language, the keys, and signing out.
 
 ## Structure
 
