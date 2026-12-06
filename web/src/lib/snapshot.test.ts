@@ -11,6 +11,7 @@ const view = (list: string): View => ({
   people: {},
   events: {},
   calendar: null,
+  stage_rule: 'title',
   problems: [],
 });
 
@@ -53,7 +54,13 @@ test('a picture from before contacts and appointments is filled up with none', (
   const read = unpack(kim, '/kim/tasks/', JSON.stringify(old));
 
   expect(read?.cards[0]?.contacts).toEqual([]);
-  expect(read).toMatchObject({ people: {}, events: {}, calendar: null, problems: [] });
+  expect(read).toMatchObject({
+    people: {},
+    events: {},
+    calendar: null,
+    stage_rule: 'title',
+    problems: [],
+  });
 });
 
 test('what could not be read last time is not shown again from the picture', () => {

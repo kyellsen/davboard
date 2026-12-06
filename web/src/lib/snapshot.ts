@@ -43,7 +43,8 @@ export function pack(account: Account, view: View, text: string | null = null): 
 /**
  * The picture of `list` in `text`, if it is this account's and looks like a
  * view. A picture taken before cards had contacts and appointments is filled
- * up with none, so the page that reads it finds what it expects.
+ * up with none, and one taken before there was a stage rule reads `title`,
+ * so the page that reads it finds what it expects.
  */
 export function unpack(account: Account, list: string, text: string | null): View | null {
   const view = read(account, text).views[key(list)];
@@ -54,6 +55,7 @@ export function unpack(account: Account, list: string, text: string | null): Vie
     people: view.people ?? {},
     events: view.events ?? {},
     calendar: view.calendar ?? null,
+    stage_rule: view.stage_rule ?? 'title',
     problems: [],
   };
 }

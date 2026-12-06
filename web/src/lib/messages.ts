@@ -88,6 +88,12 @@ const en = {
   suggestions: 'Tags in this list that are no column yet:',
   makeColumn: 'Make “{tag}” a column',
   columnHint: 'A column is a tag. Name one, and every task with that tag stands in it.',
+  stageRule: 'Where a task’s column is read from:',
+  stageRuleTitle: 'In the title',
+  stageRuleTitleCost:
+    'works in every app, also on a phone that shows no tags — a drag rewrites the first word.',
+  stageRuleTags: 'Tags only',
+  stageRuleTagsCost: 'titles stay untouched — the column shows only in apps that show tags.',
   columnRule:
     '“{name}” cannot be a column. A column is one word of letters, like ANGEBOT — that word is put in front of its tasks’ titles.',
   hiddenFilter: '{n} hidden by the filter',
@@ -267,6 +273,13 @@ const de: Messages = {
   makeColumn: '„{tag}“ zur Spalte machen',
   columnHint:
     'Eine Spalte ist ein Schlagwort. Nenne eines, und jede Aufgabe mit diesem Schlagwort steht darin.',
+  stageRule: 'Woher die Spalte einer Aufgabe kommt:',
+  stageRuleTitle: 'Im Titel',
+  stageRuleTitleCost:
+    'funktioniert in jeder App, auch auf einem Handy, das keine Schlagwörter zeigt — Verschieben schreibt das erste Wort um.',
+  stageRuleTags: 'Nur Schlagwörter',
+  stageRuleTagsCost:
+    'Titel bleiben unberührt — die Spalte sieht man nur in Apps, die Schlagwörter zeigen.',
   columnRule:
     '„{name}“ kann keine Spalte sein. Eine Spalte ist ein Wort aus Buchstaben, etwa ANGEBOT – dieses Wort wird den Titeln ihrer Aufgaben vorangestellt.',
   hiddenFilter: '{n} vom Filter ausgeblendet',

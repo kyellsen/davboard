@@ -170,7 +170,7 @@ button.link:hover:not(:disabled) {
   background: none;
 }
 
-input:not([type='checkbox']),
+input:not([type='checkbox'], [type='radio']),
 select,
 textarea {
   width: 100%;
@@ -189,7 +189,7 @@ textarea::placeholder {
   opacity: 0.8;
 }
 
-input:not([type='checkbox']):focus-visible,
+input:not([type='checkbox'], [type='radio']):focus-visible,
 select:focus-visible,
 textarea:focus-visible {
   border-color: var(--accent);
@@ -197,7 +197,8 @@ textarea:focus-visible {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent);
 }
 
-input[type='checkbox'] {
+input[type='checkbox'],
+input[type='radio'] {
   accent-color: var(--accent);
 }
 
@@ -731,8 +732,50 @@ button.more.right {
 }
 
 .lane.add .hint,
-.lane.add .suggestions {
+.lane.add .suggestions,
+.lane.add .stage-rule {
   margin-inline: 0.8rem;
+}
+
+.stage-rule {
+  display: grid;
+  gap: 0.4rem;
+  margin-block: 0.4rem 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+
+.stage-rule legend {
+  margin: 0 0 0.35rem;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.stage-rule label {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.stage-rule label strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.stage-rule input {
+  flex: none;
+  margin: 0.2rem 0 0;
+}
+
+.stage-rule:disabled label {
+  cursor: default;
 }
 
 .hint {

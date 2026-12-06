@@ -58,12 +58,17 @@ export type Card = {
   modified: string;
   /** The column the stage rules put the card in; null is the catch-all. */
   column: string | null;
+  /** The stage keyword the title starts with; always null under the `tags` rule. */
   keyword: string | null;
 };
+
+/** Where a list reads a task's column from: the title's first word, or the tags alone. */
+export type StageRule = 'title' | 'tags';
 
 export type View = {
   list: string;
   columns: string[];
+  stage_rule: StageRule;
   suggestions: string[];
   cards: Card[];
   /** The contacts the cards link to, by the address the link names. */
@@ -164,6 +169,7 @@ export const api = {
   remove: (card: Ref) => call('DELETE', '/tasks', ref(card)),
   setColumns: (columns: string[]) => call('PUT', '/columns', { columns }),
   renameColumn: (from: string, to: string) => call('POST', '/columns/rename', { from, to }),
+  setStageRule: (rule: StageRule) => call('PUT', '/stage-rule', { rule }),
   /** The contacts of the account's address books that match `text`. */
   searchContacts: (text: string) =>
     call<{ contacts: Person[] }>('POST', '/contacts/search', { text }),

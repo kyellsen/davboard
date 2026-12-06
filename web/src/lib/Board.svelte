@@ -17,6 +17,7 @@
     type Card,
     type Changes,
     type NewAppointment,
+    type StageRule,
     type State,
     type TaskList,
     type View,
@@ -790,6 +791,20 @@
 
   const latestColumns = () => confirmed?.columns ?? view?.columns ?? [];
 
+  const STAGE_RULES: { rule: StageRule; name: keyof Messages; cost: keyof Messages }[] = [
+    { rule: 'title', name: 'stageRuleTitle', cost: 'stageRuleTitleCost' },
+    { rule: 'tags', name: 'stageRuleTags', cost: 'stageRuleTagsCost' },
+  ];
+
+  /** Switches where this list reads a card's column from; no task is rewritten. */
+  function setStageRule(rule: StageRule) {
+    if (!view || view.stage_rule === rule) return;
+    void run(
+      () => api.setStageRule(rule),
+      (shown) => ({ ...shown, stage_rule: rule }),
+    );
+  }
+
   async function removeColumn(name: string) {
     if (!view || !confirm(t('confirmRemoveColumn', { name }))) return;
     await run(() => api.setColumns(latestColumns().filter((c) => c !== name)));
@@ -1320,6 +1335,21 @@
           {:else if view.columns.length === 0}
             <p class="hint">{t('columnHint')}</p>
           {/if}
+          <fieldset class="stage-rule" disabled={!synced}>
+            <legend>{t('stageRule')}</legend>
+            {#each STAGE_RULES as choice (choice.rule)}
+              <label>
+                <input
+                  type="radio"
+                  name="stage-rule"
+                  value={choice.rule}
+                  checked={view.stage_rule === choice.rule}
+                  onchange={() => setStageRule(choice.rule)}
+                />
+                <span><strong>{t(choice.name)}</strong>: {t(choice.cost)}</span>
+              </label>
+            {/each}
+          </fieldset>
         </section>
       {/if}
     </main>

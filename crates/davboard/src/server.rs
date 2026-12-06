@@ -38,6 +38,7 @@ use crate::{
     net,
     session::{OpenError, Session, blocking},
     setup,
+    stage::Rule,
     task::Changes,
 };
 
@@ -142,6 +143,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/tasks/move", post(move_card))
         .route("/columns", put(set_columns))
         .route("/columns/rename", post(rename_column))
+        .route("/stage-rule", put(set_stage_rule))
         .route("/contacts/search", post(search_contacts))
         .route("/calendars", get(calendars))
         .route("/calendar", put(set_calendar))
@@ -270,6 +272,13 @@ struct Delete {
 #[serde(deny_unknown_fields)]
 struct Columns {
     columns: Vec<String>,
+}
+
+/// Where the list reads a task's stage from: `title` or `tags`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StageRule {
+    rule: Rule,
 }
 
 #[derive(Deserialize)]
@@ -476,6 +485,11 @@ async fn delete(State(app): State<Arc<App>>, Json(card): Json<Delete>) -> Answer
 async fn set_columns(State(app): State<Arc<App>>, Json(body): Json<Columns>) -> Answer {
     let mut board = app.board().await?;
     Ok(Json(board.set_columns(&body.columns).await?))
+}
+
+async fn set_stage_rule(State(app): State<Arc<App>>, Json(body): Json<StageRule>) -> Answer {
+    let mut board = app.board().await?;
+    Ok(Json(board.set_stage_rule(body.rule)?))
 }
 
 async fn rename_column(State(app): State<Arc<App>>, Json(body): Json<Rename>) -> Answer {

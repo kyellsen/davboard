@@ -174,6 +174,16 @@ A column is a tag, and always one word of letters — ANGEBOT, Termin. Create
 columns in the board — the tags already in use are offered — and rename,
 reorder or remove them there.
 
+Each list reads a task's column one of two ways, chosen beside its columns
+(or with `davboard stage-rule`): **in the title**, the default, or **tags
+only**. Switching rewrites no task.
+
+### In the title (the default)
+
+Works in every app, also on a phone that shows no tags — a title is the one
+field every client shows and edits. The price: a drag rewrites the first
+word.
+
 - A title that **starts with a word in capitals** names its stage itself:
   `ANGEBOT Müller Weide` stands in the column ANGEBOT, and the board adds the
   tag to match. This is the way to move a task from the phone: retype the
@@ -200,6 +210,20 @@ reads as stage `PV`. With no column of that name the card stands in
 **No column** and gets the tag `PV`. Dragged into ANGEBOT it becomes
 `ANGEBOT PV Anlage prüfen`: a word in capitals that names no column is never
 taken away.
+
+### Tags only
+
+Titles stay untouched. The price: the column shows only in apps that show
+tags.
+
+- The task's **tags** decide: of the columns it is tagged with, the first
+  in the board's order.
+- Otherwise it stands in **No column**.
+
+A drag changes only the tags, a card created in a column gets the tag and
+no word, and loading writes nothing. A title is never read for a column:
+`ANGEBOT Müller Weide` is simply a title here and shows whole on the card.
+Columns stay one word of letters, so a list can be switched back.
 
 ## Keyboard
 

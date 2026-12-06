@@ -50,6 +50,7 @@ const view: View = {
   people: {},
   events: {},
   calendar: null,
+  stage_rule: 'title',
   problems: [],
 };
 

@@ -21,8 +21,8 @@ was set, and 0.3.0 is still being added to. What is open is in
 - A release archive per processor, x86_64 and aarch64, for every Linux with
   glibc 2.31 or newer: the binary, an installer that adds the command and
   the menu entry, and the licence texts of everything inside.
-- A stage rule per list, `title` or `tags`, as `davboard stage-rule`.
-  `title` is the default and works as before;
+- A stage rule per list, `title` or `tags`, beside the columns on the page
+  and as `davboard stage-rule`. `title` is the default and works as before;
   under `tags` a task's column is read from its tags alone, a drag changes
   only the tags, and no title is ever rewritten. Switching rewrites no task.
 
