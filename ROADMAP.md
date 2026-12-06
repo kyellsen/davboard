@@ -44,6 +44,10 @@ test card and a test appointment that were deleted again:
   `current-user-privilege-set`, and the task list Deck publishes for a board
   comes out read-only. A calendar another user shared without write access
   was not among the lists.
+- **List colours:** `davboard lists color` gives a list a colour by
+  `PROPPATCH` of `calendar-color`, and the Nextcloud reports it on the next
+  read; that colour stayed. A list that never had one reports none, so the
+  board misses nothing there, and the read-only list refuses the change.
 
 ## Not verified yet — needs a person and the Nextcloud
 
@@ -60,13 +64,8 @@ Open until someone runs them on a real account:
 - **Thunderbird as a tasks client:** the same two questions.
 - **Touch:** a drag with a finger, and the swipe between columns. The phone
   layout was looked at in an emulated 375-pixel window only.
-- **The list colours of a Nextcloud.** Read from `calendar-color`; on the
-  maintainer's Nextcloud one list of fourteen reports a colour, and whether
-  the others have none or the board misses them is not looked into.
-- **Setting a list's colour on a Nextcloud.** The `PROPPATCH` of
-  `calendar-color` was written and read back on Radicale only; whether a
-  Nextcloud takes it, and whether its own apps show the new colour, is not
-  seen.
+- **A list colour in the other clients:** whether Nextcloud Tasks and the
+  phone show the colour the board set is not looked at.
 - **The keyring on GNOME, macOS and Windows.** Checked on KWallet only
   (ARCHITECTURE.md §7).
 - **`CONTACT` through the other clients:** do Nextcloud Tasks, Apple
