@@ -1,0 +1,30 @@
+# The licences a crate in the binary's dependency graph may carry, checked by
+# cargo-deny in the gate's "Dependency Licences" stage
+# (scripts/project_checks.py). davboard is MIT (LICENSE), and the release
+# binary carries every crate below inside it: a crate whose licence asks for
+# more than keeping its notice would put that condition on the binary.
+#
+# Licences only. Known vulnerabilities are not checked here: that needs the
+# advisory database from the network, and the gate runs offline.
+
+[licenses]
+# Each asks for its copyright notice and licence text to be kept, and nothing
+# of the code that uses it.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "ISC",
+    "BSD-3-Clause",
+    "Zlib",
+    "Unlicense",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.9
+
+# MPL-2.0 is copyleft per file: changes to the crate's own files stay under
+# it, the code that links it does not. Allowed for the one crate that has it
+# and not in general, so the next one is a decision and not an accident.
+[[licenses.exceptions]]
+crate = "option-ext"
+allow = ["MPL-2.0"]

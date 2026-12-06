@@ -29,6 +29,9 @@ Names check.py reads, every one optional:
 Both dicts may name a template stage too.
 """
 
+import os
+import shutil
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -57,10 +60,43 @@ def no_password_in_env() -> None:
             sys.exit(1)
 
 
+def dependency_licences() -> None:
+    """Refuse a crate whose licence deny.toml does not allow.
+
+    The release binary carries every crate of the graph inside it, so a
+    licence that asks for more than its notice would bind the binary
+    (deny.toml says which are allowed, and why). cargo-deny reads Cargo.lock
+    and the crates cargo has already fetched; it needs no network then.
+
+    cargo-deny is a standalone binary. On the runner scripts/ci-setup.sh
+    installs it, and a missing one fails there. On a machine without it the
+    stage says so and passes: the commit is still judged on the runner, and a
+    gate that is red for a tool nobody was told to install gets skipped whole.
+    """
+    tool = shutil.which("cargo-deny")
+    if tool is None:
+        if os.environ.get("CI"):  # noqa: TID251 the runner sets it, and only this stage asks
+            print("❌ cargo-deny not on PATH -- scripts/ci-setup.sh installs it")
+            sys.exit(1)
+        print("cargo-deny not on PATH -- licences not checked here, CI checks them")
+        print("  install: brew install cargo-deny")
+        return
+    result = subprocess.run([tool, "--locked", "check", "licenses"], cwd=ROOT, check=False)
+    if result.returncode != 0:
+        sys.exit(result.returncode)
+
+
 STAGES: list[tuple[str, Callable[[], int | None]]] = [
     ("No Password In .env", no_password_in_env),
+    ("Dependency Licences", dependency_licences),
 ]
 STAGE_GROUPS: dict[str, str] = {}
-STAGE_INPUTS: dict[str, list[str]] = {}
+# No entry for "Dependency Licences" without the tool: a stage that passed by
+# saying it could not check must run again once it can.
+STAGE_INPUTS: dict[str, list[str]] = (
+    {"Dependency Licences": ["deny.toml", "Cargo.lock", "Cargo.toml", "crates/*/Cargo.toml"]}
+    if shutil.which("cargo-deny") is not None
+    else {}
+)
 TYPE_TARGETS: list[Path] = []
 TYPST_HANDWRITTEN_EXTRA: list[Path] = []
