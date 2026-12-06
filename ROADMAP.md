@@ -103,8 +103,8 @@ In this order; nothing else is built before it.
 
 ## Not built
 
-What limits the board today. Each waits for someone who needs it; none is
-planned.
+What limits the board today. Setting a list's colour comes after the first
+release; each of the others waits for someone who needs it.
 
 - **More ways to install.** A Flatpak manifest and a Homebrew formula are
   built with every release and published nowhere: there is no tap, Flathub
