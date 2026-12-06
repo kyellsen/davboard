@@ -203,3 +203,24 @@ The proof:
 just test-system tests/system/test_page.py
 ```
 
+## 2026-12-06 — Two test strings were typed from real notes
+
+Before the first publication, every commit GitHub had or was about to get
+was compared with the maintainer's real list: each word of six letters or
+more and the last six digits of each number in the titles and notes of its
+cards, searched in every blob of every commit. Two hits were real, both in
+the commit that added contacts and links: a phone number in `vcard.rs` and
+`links.test.ts`, and a street with its house number in `links.test.ts`. The
+commit had not reached `main` on GitHub. It was rewritten with a number from
+the range reserved for fiction and an invented street, and the branches on
+top of it replayed; the surnames of older demo tasks are common ones and
+stand in no real card's job.
+
+What is left: the pull request the first version was pushed in (#2) still
+names it, so GitHub serves that commit by its hash. Publication therefore
+starts from a fresh repository (ROADMAP.md, "Before the repository is made
+public"). The tests hold fiction numbers now:
+
+```bash
+git grep -n "030 23125" main -- crates/davboard/src/vcard.rs web/src/lib/links.test.ts
+```

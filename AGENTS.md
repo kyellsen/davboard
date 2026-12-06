@@ -7,8 +7,9 @@ gate, before every commit.
 
 👤 **Human?** Read **[README.md](README.md)** for overview and quick start.
 
-**Commit default:** propose — draft the message, the maintainer commits. Change
-this line to `execute` once atomic commits should be carried out without review.
+**Commit default:** execute — atomic commits on a branch of your own, in a
+worktree of your own (`git worktree add`); the checkout is shared. `main`
+moves only by a pull request whose CI is green, fast-forwarded to its head.
 
 ## 1. What this project is
 
@@ -78,6 +79,11 @@ nowhere else. Nothing in it is needed to use the board.
   (`DAVBOARD_PORT`) **and is stopped when the trial is over.** **Why:** a
   second start opens the board that holds the port, so one left on the
   default port is what the application menu then shows — an old build.
+- **Test and demo data is invented**: names, places and notes made up, phone
+  numbers from the range reserved for fiction (030 23125 000–999). Nothing is
+  copied or adapted from a real list.
+  **Why:** two test strings typed from real notes carried a phone number and
+  a street into a commit (LOGBOOK.md, 2026-12-06).
 - **A colour, radius, blur, shadow or duration is a token** in
   `web/src/tokens.css`; a text the page shows is a key in
   `web/src/lib/messages.ts`, in both languages.
