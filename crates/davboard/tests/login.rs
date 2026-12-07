@@ -530,10 +530,12 @@ struct Binary {
 
 impl Binary {
     fn serve(config: &Path) -> Binary {
+        // No `PATH`: a board start that fails without a terminal raises a
+        // desktop notification through the `notify-send` on it, and a test
+        // raises none on the desktop it runs on.
         let mut child = Command::new(env!("CARGO_BIN_EXE_davboard"))
             .arg("serve")
             .env_clear()
-            .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("DAVBOARD_CONFIG_DIR", config)
             .env("DAVBOARD_NO_KEYRING", "1")
             .env("DAVBOARD_NO_BROWSER", "1")

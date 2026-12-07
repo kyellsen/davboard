@@ -3,9 +3,16 @@
 //! to stop, or by another program.
 //!
 //! The binary is run as a process, with a browser that only writes down the
-//! address it was asked to open: a `xdg-open` of the test's own, alone on the
-//! `PATH`. No desktop is touched. Another build is the test's binary copied
-//! into the scratch directory with another modification time.
+//! address it was asked to open and a `notify-send` that only writes down
+//! what it was asked to say: an `xdg-open` and a `notify-send` of the test's
+//! own, alone on the `PATH`. No desktop is touched. Another build is the
+//! test's binary copied into the scratch directory with another modification
+//! time.
+//!
+//! Standard error is a pipe here, never a terminal, so every start below is
+//! one the desktop is told about. That a start from a terminal tells the
+//! desktop nothing rests on the `is_terminal` check in `tell_the_desktop`
+//! (`main.rs`) alone: no test gives the binary a terminal.
 
 use std::{
     fs::{File, FileTimes},
@@ -27,14 +34,39 @@ impl Scratch {
     fn new() -> Scratch {
         let dir = std::env::temp_dir().join(format!("davboard-start-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("bin")).unwrap();
-        let browser = dir.join("bin/xdg-open");
-        let script = format!(
-            "#!/bin/sh\necho \"$1\" >> '{}'\n",
-            dir.join("opened").display()
+        let stub = |name: &str, script: String| {
+            let path = dir.join("bin").join(name);
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let opened = dir.join("opened").display().to_string();
+        stub(
+            "xdg-open",
+            format!("#!/bin/sh\necho \"$1\" >> '{opened}'\n"),
         );
-        std::fs::write(&browser, script).unwrap();
-        std::fs::set_permissions(&browser, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // One line per notification, its arguments separated by tabs.
+        let notified = dir.join("notified").display().to_string();
+        stub(
+            "notify-send",
+            format!("#!/bin/sh\nprintf '%s\\t' \"$@\" >> '{notified}'\necho >> '{notified}'\n"),
+        );
         Scratch(dir)
+    }
+
+    /// The `PATH` without a `notify-send`.
+    fn without_notifications(&self) {
+        std::fs::remove_file(self.0.join("bin/notify-send")).unwrap();
+    }
+
+    /// The arguments of every notification raised so far, one list each.
+    fn notified(&self) -> Vec<Vec<String>> {
+        let text = std::fs::read_to_string(self.0.join("notified")).unwrap_or_default();
+        text.lines()
+            .map(|line| {
+                let arguments = line.strip_suffix('\t').unwrap_or(line).split('\t');
+                arguments.map(str::to_owned).collect()
+            })
+            .collect()
     }
 
     /// The binary's start, with this directory's browser and no keyring.
@@ -199,6 +231,17 @@ fn free_port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 
+/// The notification a failed board start raises: what its last line on
+/// standard error says.
+fn notification(output: &Output) -> Vec<String> {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let last = stderr.lines().last().unwrap_or_default();
+    let message = last.strip_prefix("❌ ").unwrap_or(last);
+    ["--app-name=davboard", "davboard", message]
+        .map(str::to_owned)
+        .to_vec()
+}
+
 fn said(output: &Output) -> String {
     format!(
         "{}{}",
@@ -218,6 +261,7 @@ fn a_second_start_opens_the_board_that_runs_already() {
     assert!(second.status.success(), "{}", said(&second));
     assert!(said(&second).contains(&url), "{}", said(&second));
     assert_eq!(scratch.opened(1), std::slice::from_ref(&url));
+    assert_eq!(scratch.notified(), Vec::<Vec<String>>::new());
 
     // Told to open no browser, a second start has nothing to do, and says so.
     let quiet = scratch
@@ -228,6 +272,7 @@ fn a_second_start_opens_the_board_that_runs_already() {
     assert_eq!(quiet.status.code(), Some(1), "{}", said(&quiet));
     assert!(said(&quiet).contains("already runs"), "{}", said(&quiet));
     assert_eq!(scratch.opened(1), [url]);
+    assert_eq!(scratch.notified(), [notification(&quiet)]);
 }
 
 #[test]
@@ -260,6 +305,8 @@ fn a_start_of_another_build_replaces_the_board_that_runs() {
         Some(build_of(Path::new(DAVBOARD)))
     );
     assert_eq!(scratch.opened(1), [url]);
+    // A board asked to stop by the next one has not failed.
+    assert_eq!(scratch.notified(), Vec::<Vec<String>>::new());
 }
 
 #[test]
@@ -273,6 +320,7 @@ fn a_board_that_cannot_be_asked_to_stop_holds_its_port_and_says_so() {
            <meta name="davboard-build" content="1-2" />"#,
     );
 
+    let mut notifications = Vec::new();
     for port in [before, unasked] {
         let start = scratch.davboard(port).output().unwrap();
         assert_eq!(start.status.code(), Some(1), "{}", said(&start));
@@ -282,8 +330,10 @@ fn a_board_that_cannot_be_asked_to_stop_holds_its_port_and_says_so() {
             last.contains("by hand") && last.contains(&format!("port {port}")),
             "{stderr}"
         );
+        notifications.push(notification(&start));
     }
     assert_eq!(scratch.opened(0), Vec::<String>::new());
+    assert_eq!(scratch.notified(), notifications);
 }
 
 #[test]
@@ -299,6 +349,7 @@ fn a_board_whose_build_is_unknown_is_opened_as_it_is() {
     assert!(start.status.success(), "{}", said(&start));
     assert!(said(&start).contains("already runs"), "{}", said(&start));
     assert_eq!(scratch.opened(1), [url]);
+    assert_eq!(scratch.notified(), Vec::<Vec<String>>::new());
 }
 
 #[test]
@@ -316,12 +367,11 @@ fn a_quit_without_the_token_is_refused_and_the_board_keeps_running() {
     assert!(page_meta(port, "davboard-token").is_some());
 }
 
-#[test]
-fn a_port_held_by_another_program_is_an_error_and_opens_nothing() {
-    let scratch = Scratch::new();
+/// A port held by some other local service: it answers, but not with the
+/// board's page.
+fn another_program() -> u16 {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    // Some other local service: it answers, but not with the board's page.
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
@@ -335,6 +385,13 @@ fn a_port_held_by_another_program_is_an_error_and_opens_nothing() {
             );
         }
     });
+    port
+}
+
+#[test]
+fn a_port_held_by_another_program_is_an_error_and_opens_nothing() {
+    let scratch = Scratch::new();
+    let port = another_program();
 
     let start = scratch.davboard(port).output().unwrap();
     assert_eq!(start.status.code(), Some(1), "{}", said(&start));
@@ -344,4 +401,61 @@ fn a_port_held_by_another_program_is_an_error_and_opens_nothing() {
         said(&start)
     );
     assert_eq!(scratch.opened(0), Vec::<String>::new());
+    // Without a terminal, the desktop is told once, in the same words.
+    assert_eq!(scratch.notified(), [notification(&start)]);
+}
+
+#[test]
+fn a_failed_start_without_notify_send_fails_as_before() {
+    let scratch = Scratch::new();
+    scratch.without_notifications();
+    let port = another_program();
+
+    let start = scratch.davboard(port).output().unwrap();
+    assert_eq!(start.status.code(), Some(1), "{}", said(&start));
+    let stderr = String::from_utf8_lossy(&start.stderr);
+    let last = stderr.lines().last().unwrap_or_default();
+    assert!(last.contains("another program"), "{stderr}");
+    assert_eq!(scratch.notified(), Vec::<Vec<String>>::new());
+}
+
+#[test]
+fn a_command_that_fails_tells_the_desktop_nothing() {
+    let scratch = Scratch::new();
+    let port = another_program();
+
+    // Signed in nowhere: the command fails, in JSON, for an agent to read.
+    let cards = scratch.davboard(port).arg("cards").output().unwrap();
+    assert_eq!(cards.status.code(), Some(3), "{}", said(&cards));
+    assert!(
+        said(&cards).contains(r#""error": "setup""#),
+        "{}",
+        said(&cards)
+    );
+    // So does one the command line refuses before it starts.
+    let usage = scratch.davboard(port).arg("move").output().unwrap();
+    assert_eq!(usage.status.code(), Some(2), "{}", said(&usage));
+    assert_eq!(scratch.notified(), Vec::<Vec<String>>::new());
+
+    // `serve` is the board start by its name, and says its failure.
+    let serve = scratch.davboard(port).arg("serve").output().unwrap();
+    assert_eq!(serve.status.code(), Some(1), "{}", said(&serve));
+    assert_eq!(scratch.notified(), [notification(&serve)]);
+}
+
+#[test]
+fn a_start_that_cannot_read_its_configuration_says_so_on_the_desktop() {
+    let scratch = Scratch::new();
+    let start = scratch
+        .davboard(free_port())
+        .env("DAVBOARD_PORT", "http")
+        .output()
+        .unwrap();
+    assert_eq!(start.status.code(), Some(2), "{}", said(&start));
+    let message = "DAVBOARD_PORT is not a port: http";
+    assert!(said(&start).contains(message), "{}", said(&start));
+    assert_eq!(
+        scratch.notified(),
+        [["--app-name=davboard", "davboard", message]]
+    );
 }

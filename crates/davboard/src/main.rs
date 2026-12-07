@@ -3,9 +3,10 @@
 
 use std::{
     env,
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     net::Ipv4Addr,
-    process::ExitCode,
+    path::PathBuf,
+    process::{ExitCode, Stdio},
     sync::Arc,
     time::{Duration, UNIX_EPOCH},
 };
@@ -24,19 +25,30 @@ use uuid::Uuid;
 
 fn main() -> ExitCode {
     let command = Cli::parse().command.unwrap_or(Command::Serve);
+    // The board start, and only it, says a failure on the desktop as well;
+    // every other command answers an agent and stays off the desktop.
+    let board = matches!(command, Command::Serve);
+    let fail = |kind: &str, message: &str, code: u8| {
+        let exit = failed(kind, message, code);
+        if board {
+            tell_the_desktop(message);
+        }
+        exit
+    };
     let config = match config::load(|name| env::var(name).ok(), dirs::config_dir()) {
         Ok(config) => config,
-        Err(message) => return failed("usage", &message, 2),
+        Err(message) => return fail("usage", &message, 2),
     };
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
-        Err(error) => return failed("server", &error.to_string(), 1),
+        Err(error) => return fail("server", &error.to_string(), 1),
     };
-    if matches!(command, Command::Serve) {
+    if board {
         return match runtime.block_on(serve(config)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("❌ {message}");
+                tell_the_desktop(&message);
                 ExitCode::FAILURE
             }
         };
@@ -57,6 +69,42 @@ fn main() -> ExitCode {
 fn failed(kind: &str, message: &str, code: u8) -> ExitCode {
     eprintln!("{:#}", json!({"error": kind, "message": message}));
     ExitCode::from(code)
+}
+
+/// A failed board start, said once more as a desktop notification when
+/// standard error is no terminal: started from the application menu, what
+/// the board writes there lands in the journal, and the user sees a click
+/// that does nothing. Through `notify-send` when the `PATH` has one; without
+/// one, or when it fails, nothing changes — the message is on standard error
+/// already and the exit code stays what it was.
+///
+/// Being stopped is no failure and never gets here: Ctrl+C and `/api/quit`
+/// end the board with success, and a `SIGTERM` ends the process before any
+/// of this runs.
+fn tell_the_desktop(message: &str) {
+    if io::stderr().is_terminal() {
+        return;
+    }
+    let Some(notify_send) = on_path("notify-send") else {
+        return;
+    };
+    let _ = std::process::Command::new(notify_send)
+        .args(["--app-name=davboard", "davboard", message])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// The file `program` in the first directory of the `PATH` that holds one;
+/// `None` without a `PATH`. Looked up here rather than left to the system,
+/// which searches a default path when there is no `PATH` at all. A relative
+/// directory is skipped: it would be wherever the board was started from.
+fn on_path(program: &str) -> Option<PathBuf> {
+    env::split_paths(&env::var_os("PATH")?)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(program))
+        .find(|path| path.is_file())
 }
 
 /// What the board's page carries and no other local service does
