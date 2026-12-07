@@ -7,11 +7,10 @@
 # === App ===
 # The frontend is built into web/dist/, which the binary embeds: a debug build
 # reads it from disk at run time, a release build carries it inside. There is
-# no `install` recipe on purpose: the command `davboard` on the PATH is a
-# launcher that hands over to scripts/launch.sh here, so the checkout is the
-# one copy of the app. Signing in needs no recipe either: the
-# board asks on its first start and keeps the access in the system keyring
-# (ARCHITECTURE.md §7).
+# no `install` recipe on purpose: an installed davboard comes from the release
+# archive (README.md, "Install"), and `just run` runs the checkout. Signing in
+# needs no recipe either: the board asks on its first start and keeps the
+# access in the system keyring (ARCHITECTURE.md §7).
 
 # Build the frontend into web/dist/ when its sources are newer (setup and every recipe below do it)
 [group('app')]
@@ -25,12 +24,12 @@ web:
     if [ -f "$built" ] && [ -z "$(find "${inputs[@]}" -newer "$built" -print -quit)" ]; then
         exit 0
     fi
-    # A clone that never saw `just setup` (the launcher's first start) has no
+    # A clone that never saw `just setup` (`just run` first thing) has no
     # dependencies yet.
     [ -d web/node_modules ] || pnpm --dir web install --frozen-lockfile
     pnpm --dir web exec vite build --logLevel warn
 
-# Build the release binary, page included (scripts/launch.sh does it when the checkout moved on)
+# Build the release binary, page included
 [group('app')]
 build: web
     cargo build --release --locked

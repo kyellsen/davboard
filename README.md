@@ -48,6 +48,8 @@ cargo build --release --locked
 ```
 
 The result is the one file `target/release/davboard`, with the page inside.
+In a checkout set up with `just setup`, `just run` builds it and starts the
+board, and `just run cards` runs one command.
 
 ## Connect your task list
 
@@ -71,7 +73,8 @@ Started while it already runs, davboard opens the running board in the
 browser. After an update the board that runs is the old build: the new one
 asks it to stop, takes its port and opens itself instead. A board built before
 this was added cannot be asked: the start says so, and that board has to be
-ended once by hand.
+ended once by hand. A start from the application menu that fails says why in
+a desktop notification.
 
 For a CalDAV server that is no Nextcloud, choose *Another CalDAV server* and
 enter its address, your user name and an app password you made for davboard.
@@ -290,8 +293,6 @@ dark, language, the keys, and signing out.
   Homebrew formula
 - `scripts/dist.sh`, `scripts/publish.sh` — build the release archives and
   publish them ([docs/development/release.md](docs/development/release.md))
-- `scripts/launch.sh` — runs the app from a checkout, rebuilding it when the
-  checkout moved on
 - `src/davboard/` — the throwaway CalDAV server behind `just demo` and the tests
 - `tests/` — the Python tiers; the Rust tests are beside their code
 - `local.just` — the app's recipes

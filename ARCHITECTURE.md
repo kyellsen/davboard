@@ -109,8 +109,8 @@ port, and the new start serves on it. Which of the two is newer is not asked:
 the one being started wins. A build that cannot be read is empty, and an
 empty build on either side is treated as the same. A page with no build
 element is a board from before the route existed: the start fails with one
-line that says to end it by hand, the line `scripts/launch.sh` shows as a
-notification.
+line that says to end it by hand — on a desktop notification as well, when
+the start has no terminal to say it in (`tell_the_desktop`).
 **Why:** after an update the board that runs is the old build, and a start
 that only opened it kept the user on it until they found the process.
 A program on this machine that can read the page can stop the board — it

@@ -79,8 +79,7 @@ nowhere else. Nothing in it is needed to use the board.
   (`DAVBOARD_PORT`) **and is stopped when the trial is over.** **Why:** a
   start of another build replaces the board that holds the port, so a trial
   build started on the default port ends the user's running board and takes
-  its place — the page they work in is gone, and the menu then shows the
-  trial.
+  its place — the page they work in is gone.
 - **Test and demo data is invented**: names, places and notes made up, phone
   numbers from the range reserved for fiction (030 23125 000–999). Nothing is
   copied or adapted from a real list.
@@ -171,11 +170,10 @@ changes the project's own places above and leaves the template's files alone.
 | `skills/davboard/` | The agent skill: when to use the command, and how |
 | `packaging/` | What an installed davboard consists of beside the binary: menu entry, icon, the archive's `install.sh`, the Homebrew formula's template |
 | `scripts/dist.sh`, `scripts/publish.sh` | The release archive of one target (`just dist`), and the GitHub release of a tag (`docs/development/release.md`) |
-| `scripts/launch.sh` | Runs the app from the checkout, rebuilding when it moved on |
 | `src/davboard/` | The throwaway CalDAV server and the demo's sample tasks |
 | `tests/` | Python tiers: samples (unit), the test server (integration), the built binary end to end — its routes, its command line, and the everyday gestures on its page in a headless Chromium (system) |
 | `local.just` | The app's recipes: `run`, `build`, `demo`, `web`, `dist` |
-| `scripts/` | Template-owned, except the three above, `project_checks.py` and `ci-setup.sh` |
+| `scripts/` | Template-owned, except the two above, `project_checks.py` and `ci-setup.sh` |
 | `LOGBOOK.md` | Dated incidents — what went wrong, how it was diagnosed |
 | `.env` | Optional: port and directories (gitignored, never a password) |
 
