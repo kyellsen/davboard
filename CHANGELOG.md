@@ -6,6 +6,22 @@ the first version that was released; 0.1.0 and 0.2.0 were never tagged, and
 their dates are the days the version number was set. What is open is in
 [ROADMAP.md](ROADMAP.md).
 
+## 0.3.1 — 2026-12-07
+
+### Changed
+
+- A start from the application menu that fails says why in a desktop
+  notification — an older board that cannot be asked to stop holds the
+  port, another program holds it, or the start cannot read its settings.
+  It used to show nothing at all. A start from a terminal says it there
+  only, and `davboard cards` and the other commands never notify.
+
+### Removed
+
+- `scripts/launch.sh`. An installed davboard comes from the release
+  archive, whose menu entry starts the binary itself; a checkout runs the
+  board with `just run`.
+
 ## 0.3.0 — 2026-12-07
 
 ### Added

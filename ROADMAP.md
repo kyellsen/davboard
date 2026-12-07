@@ -1,8 +1,9 @@
 # davboard — Roadmap
 
-> **Status:** v0.3.0, the first release (2026-12-07) — built, proven against
-> test servers and in daily use on one real Nextcloud. It went out before
-> two checks it was meant to wait for: "Owed since the first release".
+> **Status:** v0.3.1 (2026-12-07), after v0.3.0, the first release, the same
+> day — built, proven against test servers and in daily use on one real
+> Nextcloud. The first release went out before two checks it was meant to
+> wait for: "Owed since the first release".
 
 ## Milestones
 
