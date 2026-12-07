@@ -2,9 +2,8 @@
 
 > **Status:** Normative (Mandatory) · **Scope:** All Contributors & AI Agents
 >
-> **AS-IS:** no version has been released. The archives were built and
-> installed on one machine; the workflow has not run on GitHub yet, and there
-> is no Homebrew tap (ROADMAP.md).
+> **AS-IS:** 0.3.0 is the first release (2026-12-07). There is no Homebrew
+> tap (ROADMAP.md).
 
 A release is a tag `v<version>` on `main`. The workflow
 `.github/workflows/release.yml` builds everything from it and publishes the

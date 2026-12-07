@@ -217,9 +217,11 @@ top of it replayed; the surnames of older demo tasks are common ones and
 stand in no real card's job.
 
 What is left: the pull request the first version was pushed in (#2) still
-names it, so GitHub serves that commit by its hash. Publication therefore
-starts from a fresh repository (ROADMAP.md, "Before the repository is made
-public"). The tests hold fiction numbers now:
+names it, so GitHub serves that commit by its hash. The public repository
+was therefore made new from `main` on 2026-12-07, without the old pull
+requests, after the same comparison ran once more over everything `main`
+reaches and found column names and common words only. The tests hold
+fiction numbers now:
 
 ```bash
 git grep -n "030 23125" main -- crates/davboard/src/vcard.rs web/src/lib/links.test.ts

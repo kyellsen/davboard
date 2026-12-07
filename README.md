@@ -14,13 +14,15 @@ list, in which order.
 
 ## Install
 
-> **Status:** no release is published yet. The archives below are built and
-> tried on one machine; until the first release, build from source.
+> **Status:** 0.3.0 is the first release. The board is in daily use on one
+> Nextcloud; what has not been tried — Apple Reminders on the same list
+> among it — is in [ROADMAP.md](ROADMAP.md).
 
 davboard runs on Linux, on x86_64 and aarch64, on every distribution with
 glibc 2.31 or newer — Debian 11, Ubuntu 20.04, Linux Mint 20 and what came
 after them, Fedora, Arch and CachyOS. It needs a browser and a keyring
-service (KWallet, GNOME Keyring or any other Secret Service).
+service (KWallet, GNOME Keyring or any other Secret Service). The archive
+was installed and started on Fedora, Debian 12, Ubuntu 22.04 and 24.04.
 
 From a release, take the archive for your processor, then:
 

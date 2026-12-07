@@ -1,8 +1,8 @@
 # davboard — Roadmap
 
-> **Status:** v0.3.0, unreleased — built, proven against test servers and
-> in daily use on one real Nextcloud. Nothing is added until the first
-> release: what is left is under "Before the repository is made public".
+> **Status:** v0.3.0, the first release (2026-12-07) — built, proven against
+> test servers and in daily use on one real Nextcloud. It went out before
+> two checks it was meant to wait for: "Owed since the first release".
 
 ## Milestones
 
@@ -13,7 +13,7 @@
 | **v0.3.0** | **Everyday use** — every list of the account in a sidebar, each with its own columns; a click types in a card, an open line adds the next one; each column sorts by hand, due date, title or last change, completed tasks below; Nextcloud's blue with more contrast, larger icons; a layout for a phone-sized window | Done, against the test servers |
 | **v0.3.0** | **People, appointments, links** — the links of a note as buttons; contacts of the account's address books found, linked to a task and shown with call, mail and map; an appointment made from a card in a calendar of the account, shown and deleted | Done, against the test server |
 | **v0.3.0** | **Trust** — a stage rule per list (title, or tags alone); a first word in capitals is a stage only when it names a column; repeating tasks, cancelled tasks and lists the account may only read are shown and not damaged; a refused write and a silent server get a plain sentence; the page's core gestures run in a browser test | Done, against the test servers |
-| **first release** | **Published** — the steps under "Before the repository is made public" | Open |
+| **v0.3.0** | **Published** — a public repository, and the release archives with their installer as the one way to install | Done, 2026-12-07 |
 
 ## In use on a real Nextcloud
 
@@ -80,27 +80,26 @@ Open until someone runs them on a real account:
 - **Where a click on `tel:`, `mid:` and `geo:` goes.** That is the
   desktop's registration, not the board's; seen on KDE with Thunderbird and
   KDE Connect only.
-- **Another distribution.** The release archive was built, installed and
-  started on Fedora only. That its binary asks for nothing newer than glibc
-  2.31 is checked at build time (`scripts/dist.sh`); a start on Debian,
-  Ubuntu, Mint or Arch is not.
+- **A desktop of another distribution.** The archive a CI run built was
+  installed, started and removed again in containers of Debian 12, Ubuntu
+  22.04 and Ubuntu 24.04 on 2026-12-07: the page was served and `davboard
+  status` answered. On Debian 11 the binary ran and the board was not
+  started. That is no desktop: the menu entry, the keyring and the browser
+  there were not tried, and Mint and Arch not at all. A system without CA
+  certificates — a bare container — is refused at the start, with a line
+  that says so.
 
-## Before the repository is made public
+## Owed since the first release
 
-In this order; nothing else is built before it.
+The first release was meant to wait for both; the maintainer released
+without them on 2026-12-07. Until they are done, nothing here says the
+board is safe beside Apple Reminders.
 
 1. **Apple Reminders on the maintainer's list** — the two questions above.
    The title rule exists for a client that shows no tags, so this is the
-   one check of another client the first release waits for.
+   one check of another client that matters most.
 2. **Two weeks of daily use** of this version without a task damaged or an
    input lost.
-3. **A fresh repository.** The pull request #2 of the private repository
-   still names a commit with two strings typed from real notes (LOGBOOK.md,
-   2026-12-06). The public repository is made new from `main`, without the
-   old pull requests.
-4. **The first release**, from a tag (`docs/development/release.md`): the
-   archive with its installer is the one way to install. The maintainer
-   installs from it too, instead of running from the checkout.
 
 ## Not built
 

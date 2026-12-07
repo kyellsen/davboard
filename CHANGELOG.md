@@ -1,12 +1,12 @@
 # Changelog
 
 What changed for someone who uses the board or the command, version by
-version. The version is the one in `crates/davboard/Cargo.toml`. No version
-has been tagged or released yet: a date below is the day the version number
-was set, and 0.3.0 is still being added to. What is open is in
+version. The version is the one in `crates/davboard/Cargo.toml`. 0.3.0 is
+the first version that was released; 0.1.0 and 0.2.0 were never tagged, and
+their dates are the days the version number was set. What is open is in
 [ROADMAP.md](ROADMAP.md).
 
-## 0.3.0 — unreleased
+## 0.3.0 — 2026-12-07
 
 ### Added
 
