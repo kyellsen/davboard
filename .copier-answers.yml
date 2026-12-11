@@ -1,5 +1,5 @@
 # Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
-_commit: v8.8.3
+_commit: v8.11.1
 _src_path: /home/kyellsen/code/_templates/copier_repo
 description: A local kanban board that is a view and editor on one CalDAV task list
 git_hooks: full

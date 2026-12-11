@@ -1,5 +1,6 @@
 """Project setup script. Called by: just setup"""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -88,6 +89,32 @@ def install_web_dependencies() -> None:
         print(f"⚠️  {label}/pnpm-lock.yaml was written -- commit it")
 
 
+def prepare_env_file() -> None:
+    """Create .env from .env.example with mode 0600; tighten an existing one.
+
+    The template puts data paths into .env, but a project's .env collects API
+    keys and passwords as well, and write_text under the usual umask leaves it
+    0644. os.open with 0600 creates it closed rather than opening it up first
+    and closing it afterwards. An existing .env with group or other bits is
+    tightened on every run, so a project that predates this rule is fixed by its
+    next `just setup`. POSIX only: on Windows chmod toggles read-only and the
+    mode bits say nothing about who may read the file.
+    """
+    env_file = PROJECT_ROOT / ".env"
+    env_example = PROJECT_ROOT / ".env.example"
+    if not env_file.exists():
+        if not env_example.exists():
+            return
+        fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(env_example.read_text(encoding="utf-8"))
+        print("⚠️  Created .env file (mode 600) — please fill in the data paths!")
+        return
+    if os.name == "posix" and env_file.stat().st_mode & 0o077:
+        env_file.chmod(0o600)
+        print("✅ .env was readable by others — set to mode 600")
+
+
 def check_prerequisites() -> None:
     """Exit with install instructions if a required command is not on PATH."""
     missing = [entry for entry in PREREQUISITES if shutil.which(entry[0]) is None]
@@ -114,12 +141,8 @@ def main() -> None:
     print("✅ Dependencies installed")
     install_web_dependencies()
 
-    # 2. Create .env if missing
-    env_file = PROJECT_ROOT / ".env"
-    env_example = PROJECT_ROOT / ".env.example"
-    if not env_file.exists() and env_example.exists():
-        env_file.write_text(env_example.read_text())
-        print("⚠️  Created .env file — please fill in the data paths!")
+    # 2. Create .env if missing, readable by its owner only
+    prepare_env_file()
 
     # A library or an app generates nothing of its own: no workspace to create.
 
