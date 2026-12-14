@@ -86,6 +86,18 @@ dev = [
     { name = "ty" },
     { name = "zizmor" },
 ]
+gate = [
+    { name = "deptry" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "pytest-dotenv" },
+    { name = "pytest-mock" },
+    { name = "pytest-timeout" },
+    { name = "pytest-xdist" },
+    { name = "ruff" },
+    { name = "ty" },
+    { name = "zizmor" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -97,6 +109,18 @@ requires-dist = [
 dev = [
     { name = "deptry", specifier = ">=0.25,<0.26" },
     { name = "playwright", specifier = ">=1.65.3" },
+    { name = "pytest", specifier = ">=8.0" },
+    { name = "pytest-cov", specifier = ">=6.0" },
+    { name = "pytest-dotenv", specifier = ">=0.5" },
+    { name = "pytest-mock", specifier = ">=3.14" },
+    { name = "pytest-timeout", specifier = ">=2.3" },
+    { name = "pytest-xdist", specifier = ">=3.6" },
+    { name = "ruff", specifier = ">=0.17,<0.18" },
+    { name = "ty", specifier = "==1.2.0" },
+    { name = "zizmor", specifier = ">=1.32,<1.33" },
+]
+gate = [
+    { name = "deptry", specifier = ">=0.25,<0.26" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-cov", specifier = ">=6.0" },
     { name = "pytest-dotenv", specifier = ">=0.5" },
