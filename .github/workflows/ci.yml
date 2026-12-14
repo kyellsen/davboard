@@ -3,13 +3,17 @@ name: CI
 on:
   push:
     branches: [main]
+    # A release tag checks everything, the full job included, whatever the
+    # changed paths or a local proof say.
+    tags: ["v*"]
   pull_request:
     branches: [main]
-  # Actions -> CI -> Run workflow: every tier (`just ci`), the ones a push may
-  # leave out included.
+  # Actions -> CI -> Run workflow: every tier, as a release tag does.
   workflow_dispatch:
+  # No schedule, on purpose: a nightly run spends minutes on commits that were
+  # checked when they were pushed, and its failures belong to nobody's change.
 
-# The job reads the repository and nothing else; a job that needs more asks
+# The jobs read the repository and nothing else; a job that needs more asks
 # for it on its own, never here.
 permissions:
   contents: read
@@ -20,25 +24,55 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Two jobs. `fast` runs the gate and the tiers [tool.tiers] push names (`just
+# ci-push`), on every push and pull request, in a few minutes. `full` runs
+# every other tier (`just ci-rest`) where nothing proves them already: a commit
+# `just push` marked after running `just ci` on the workstation skips it, and
+# so does a change whose paths need none of its tiers ([tool.tiers.paths]). A
+# release tag and a manual run always run it. scripts/proof.py decides, at the
+# end of `fast`, so a skipped `full` costs no runner minute. Nothing here
+# depends on a required check: a private repository on GitHub Free has none.
+#
+# TIERS_BASE is the commit the change is measured from: the pull request's
+# base, the commit before a branch push; empty on a tag or a manual run, which
+# narrow nothing. scripts/tiers.py reads it.
+#
+# zizmor reads a workflow a tag triggers as a release and refuses its caches:
+# a cache a pull request wrote could poison what a release builds. This one
+# builds and publishes nothing, so the three caches carry an ignore with that
+# reason; a project that adds a release step to a tag run removes them first.
+env:
+  TIERS_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/') && github.event.before || '' }}
+
 # Every action is pinned by commit, its release in the comment: a tag can be
 # moved to other code, a commit cannot. Dependabot proposes the next release
 # (.github/dependabot.yml).
 jobs:
-  test:
+  fast:
     runs-on: ubuntu-latest
-    # A push run takes two to five minutes and has 15; a manual run carries
-    # every tier and has 120. Either stops a hung run long before GitHub's six
-    # hours.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 120 || 15 }}
+    # A fast run takes two to three minutes and has 15, long before GitHub's
+    # six hours stop a hung one.
+    timeout-minutes: 15
+    # statuses: read for the plan step, which looks up the local proof.
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      full: ${{ steps.plan.outputs.full }}
     steps:
       # No step pushes, so the token is not left in .git/config for the
       # steps after it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Every commit, no file contents beyond the checkout: TIERS_BASE is
+          # compared with HEAD, and a diff of names needs only the trees.
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        # zizmor: ignore[cache-poisoning] -- a tag run publishes nothing (see the top)
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
@@ -59,9 +93,24 @@ jobs:
         if: hashFiles('Cargo.toml') != ''
         run: rustup toolchain install && rustc --version
 
+      # A PyO3 crate links against the interpreter by its full path, which
+      # names the patch release (cpython-3.15.2-...). The cache does not know
+      # Python, so a target/ built against 3.15.2 came back on a runner that
+      # uv had given 3.15.3, and the link failed (-lpython3.15 not found).
+      # The interpreter is installed first and its version is in the key.
+      - name: Install Python (.python-version)
+        id: python
+        if: hashFiles('Cargo.toml') != ''
+        run: |
+          uv python install
+          echo "version=$("$(uv python find)" -c 'import platform; print(platform.python_version())')" >>"$GITHUB_OUTPUT"
+
       - name: Cache Rust build
         if: hashFiles('Cargo.toml') != ''
+        # zizmor: ignore[cache-poisoning] -- a tag run publishes nothing (see the top)
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: python-${{ steps.python.outputs.version }}
 
       # The web package, where there is a package.json at the root or, failing
       # that, in web/ -- the same order scripts/stacks.py looks in. pnpm's
@@ -77,6 +126,7 @@ jobs:
 
       - name: Install Node
         if: hashFiles('package.json', 'web/package.json') != ''
+        # zizmor: ignore[cache-poisoning] -- a tag run publishes nothing (see the top)
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
@@ -99,10 +149,112 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
 
-      # A push or a pull request runs `just ci-push`: the gate, then the tiers
-      # `push` in [tool.tiers] in pyproject.toml names -- every tier unless the
-      # project leaves one out. A manual run is `just ci`, every tier.
-      - name: Run CI Pipeline
+      - name: Gate and push tiers (just ci-push)
+        run: just ci-push
+
+      - name: Plan the full job (scripts/proof.py)
+        id: plan
         env:
           EVENT: ${{ github.event_name }}
-        run: if [ "$EVENT" = workflow_dispatch ]; then just ci; else just ci-push; fi
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: uv run python scripts/proof.py plan >>"$GITHUB_OUTPUT"
+
+  full:
+    needs: fast
+    if: needs.fast.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    # Every tier the fast job leaves out, a system tier on a database included.
+    timeout-minutes: 120
+    steps:
+      # No step pushes, so the token is not left in .git/config for the
+      # steps after it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Every commit, no file contents beyond the checkout: TIERS_BASE is
+          # compared with HEAD, and a diff of names needs only the trees.
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Install uv
+        # zizmor: ignore[cache-poisoning] -- a tag run publishes nothing (see the top)
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      # just at the release the laptop's Fedora ships, the one the hooks run
+      # there; no Dependabot moves it, so a newer just is a commit of its own.
+      - name: Install just
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+        with:
+          just-version: "1.59.0"
+
+      # Rust, where the repository has a Cargo.toml. rustup is on the runner;
+      # without an argument it installs the toolchain rust-toolchain.toml pins,
+      # rustfmt and clippy included, so CI builds with the release the template
+      # set and not with the runner's. The cache keeps target/ and the cargo
+      # registry between runs, keyed on Cargo.lock and the toolchain.
+      - name: Install Rust (rust-toolchain.toml)
+        if: hashFiles('Cargo.toml') != ''
+        run: rustup toolchain install && rustc --version
+
+      # A PyO3 crate links against the interpreter by its full path, which
+      # names the patch release (cpython-3.15.2-...). The cache does not know
+      # Python, so a target/ built against 3.15.2 came back on a runner that
+      # uv had given 3.15.3, and the link failed (-lpython3.15 not found).
+      # The interpreter is installed first and its version is in the key.
+      - name: Install Python (.python-version)
+        id: python
+        if: hashFiles('Cargo.toml') != ''
+        run: |
+          uv python install
+          echo "version=$("$(uv python find)" -c 'import platform; print(platform.python_version())')" >>"$GITHUB_OUTPUT"
+
+      - name: Cache Rust build
+        if: hashFiles('Cargo.toml') != ''
+        # zizmor: ignore[cache-poisoning] -- a tag run publishes nothing (see the top)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: python-${{ steps.python.outputs.version }}
+
+      # The web package, where there is a package.json at the root or, failing
+      # that, in web/ -- the same order scripts/stacks.py looks in. pnpm's
+      # release comes from packageManager in that package.json, the pin the
+      # lockfile was written with. pnpm goes first: setup-node's pnpm cache
+      # asks it for the store path. A Playwright browser for test:e2e is the
+      # project's runner setup (scripts/ci-setup.sh, below).
+      - name: Install pnpm
+        if: hashFiles('package.json', 'web/package.json') != ''
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ${{ hashFiles('package.json') != '' && 'package.json' || 'web/package.json' }}
+
+      - name: Install Node
+        if: hashFiles('package.json', 'web/package.json') != ''
+        # zizmor: ignore[cache-poisoning] -- a tag run publishes nothing (see the top)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: ${{ hashFiles('package.json') != '' && 'pnpm-lock.yaml' || 'web/pnpm-lock.yaml' }}
+
+      - name: Install web dependencies
+        if: hashFiles('package.json', 'web/package.json') != ''
+        run: if [ -f package.json ]; then pnpm install --frozen-lockfile; else pnpm --dir web install --frozen-lockfile; fi
+
+      # The project's own runner setup: system packages, a binary a test
+      # drives. This workflow is merged on every template update, so a step
+      # the project adds here conflicts sooner or later; scripts/ci-setup.sh
+      # is the project's file instead. The template never renders it, so
+      # without one there is nothing to do. It runs on the runner as the
+      # runner user (sudo works there), before the venv is built.
+      - name: Project setup (scripts/ci-setup.sh)
+        run: if [ -f scripts/ci-setup.sh ]; then bash scripts/ci-setup.sh; fi
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Remaining tiers (just ci-rest)
+        run: just ci-rest
