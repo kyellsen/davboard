@@ -8,6 +8,6 @@
 # Only rustup reads this file -- Homebrew's `rust` formula does not; the gate
 # notes when the active release differs from the pin.
 [toolchain]
-channel = "1.100.0"
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]
 profile = "minimal"
