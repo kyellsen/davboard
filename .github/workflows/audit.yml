@@ -1,0 +1,63 @@
+name: Audit
+
+# Known vulnerabilities in the locked dependencies (`just audit`), once a week:
+# an advisory appears without a commit, so no push would ever look for it. A
+# red run here belongs to nobody's change and blocks none; ci.yml is separate.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    # Public repositories only. In a private one every run is paid from the
+    # account's included minutes; there Dependabot's alerts, which use none,
+    # watch the same lockfiles. A skipped job costs nothing.
+    if: github.repository_visibility == 'public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Install just
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+        with:
+          just-version: "1.59.0"
+
+      - name: Install Rust and cargo-deny
+        if: hashFiles('Cargo.lock') != ''
+        env:
+          CARGO_DENY_VERSION: "0.22.3"
+          CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+        run: |
+          rustup toolchain install
+          name="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
+          curl -sSfL "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/$name.tar.gz" \
+            -o "$RUNNER_TEMP/cargo-deny.tar.gz"
+          echo "$CARGO_DENY_SHA256  $RUNNER_TEMP/cargo-deny.tar.gz" | sha256sum --check --quiet
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$RUNNER_TEMP/cargo-deny.tar.gz" -C "$HOME/.local/bin" --strip-components=1 "$name/cargo-deny"
+          echo "$HOME/.local/bin" >>"$GITHUB_PATH"
+
+      - name: Install pnpm
+        if: hashFiles('package.json', 'web/package.json') != ''
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ${{ hashFiles('package.json') != '' && 'package.json' || 'web/package.json' }}
+
+      - name: Known vulnerabilities (just audit)
+        run: just audit
